@@ -14,4 +14,8 @@ data class NoteNode(
     val sortOrder: Long,
     val createdAt: Long,
     val updatedAt: Long
-)
+) {
+    companion object {
+        const val ROOT_ID = 0L
+    }
+}
