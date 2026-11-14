@@ -2,7 +2,8 @@ package com.google.notes.domain.model
 
 enum class NodeType {
     FOLDER,
-    NOTE
+    NOTE,
+    FILE
 }
 
 data class NoteNode(
@@ -13,7 +14,10 @@ data class NoteNode(
     val content: String,
     val sortOrder: Long,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val mimeType: String? = null,
+    val sizeBytes: Long = 0L,
+    val attachmentId: String? = null
 ) {
     companion object {
         const val ROOT_ID = 0L
