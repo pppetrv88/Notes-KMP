@@ -27,3 +27,8 @@ interface PickerSource {
 
     suspend fun open(entry: PickerEntry): InputStream
 }
+
+interface GroupedPickerSource : PickerSource {
+
+    suspend fun groups(): List<PickerEntry>
+}

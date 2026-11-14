@@ -3,8 +3,10 @@ package com.google.notes.data.picker
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import com.google.notes.domain.repository.GroupedPickerSource
 import com.google.notes.domain.repository.PickerEntry
 import com.google.notes.domain.repository.PickerSource
 import java.io.File
@@ -15,54 +17,47 @@ import kotlinx.coroutines.withContext
 
 class MediaPickerSource(
     private val resolver: ContentResolver
-) : PickerSource {
-
-    private val collection = MediaStore.Files.getContentUri("external")
-
-    private val projection = arrayOf(
-        MediaStore.Files.FileColumns._ID,
-        MediaStore.Files.FileColumns.DISPLAY_NAME,
-        MediaStore.Files.FileColumns.BUCKET_ID,
-        MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME,
-        MediaStore.Files.FileColumns.MIME_TYPE,
-        MediaStore.Files.FileColumns.SIZE,
-        MediaStore.Files.FileColumns.DATE_MODIFIED,
-        MediaStore.Files.FileColumns.MEDIA_TYPE
-    )
+) : GroupedPickerSource {
 
     override suspend fun roots(): List<PickerEntry> = withContext(Dispatchers.IO) {
+        loadMedia(bucketId = null)
+    }
+
+    override suspend fun groups(): List<PickerEntry> = withContext(Dispatchers.IO) {
+        loadAlbums()
+    }
+
+    override suspend fun children(entry: PickerEntry): List<PickerEntry> = withContext(Dispatchers.IO) {
+        if (!entry.isDirectory) return@withContext emptyList()
+        loadMedia(bucketId = entry.key.removePrefix(BUCKET_PREFIX))
+    }
+
+    override suspend fun open(entry: PickerEntry): InputStream {
+        return resolver.openInputStream(Uri.parse(entry.key))
+            ?: error("Не удалось открыть ${entry.name}")
+    }
+
+    private fun loadMedia(bucketId: String?): List<PickerEntry> {
+        val items = ArrayList<PickerEntry>()
+
+        items += queryCollection(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, bucketId)
+        items += queryCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, bucketId)
+
+        return items
+            .distinctBy { it.key }
+            .sortedByDescending { it.modifiedAt }
+    }
+
+    private fun loadAlbums(): List<PickerEntry> {
         val buckets = LinkedHashMap<String, Bucket>()
 
-        query(selection = null, args = null).use { cursor ->
-            if (cursor == null) return@withContext emptyList()
+        collectAlbums(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, buckets)
+        collectAlbums(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, buckets)
 
-            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val bucketIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.BUCKET_ID)
-            val bucketNameIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
-            val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
-            val mediaTypeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-
-            while (cursor.moveToNext()) {
-                val bucketId = cursor.getString(bucketIdIndex) ?: continue
-                val bucketName = cursor.getString(bucketNameIndex) ?: "Без альбома"
-
-                val bucket = buckets.getOrPut(bucketId) {
-                    Bucket(
-                        id = bucketId,
-                        name = bucketName,
-                        coverUri = mediaUri(cursor.getLong(idIndex), cursor.getInt(mediaTypeIndex))
-                    )
-                }
-
-                bucket.count++
-                bucket.size += cursor.getLong(sizeIndex)
-            }
-        }
-
-        buckets.values
+        return buckets.values
             .map { bucket ->
                 PickerEntry(
-                    key = "bucket:${bucket.id}",
+                    key = BUCKET_PREFIX + bucket.id,
                     name = bucket.name,
                     isDirectory = true,
                     sizeBytes = bucket.size,
@@ -73,72 +68,114 @@ class MediaPickerSource(
             .sortedBy { it.name.lowercase() }
     }
 
-    override suspend fun children(entry: PickerEntry): List<PickerEntry> = withContext(Dispatchers.IO) {
-        if (!entry.isDirectory) return@withContext emptyList()
+    private fun collectAlbums(uri: Uri, video: Boolean, buckets: LinkedHashMap<String, Bucket>) {
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.Images.ImageColumns.BUCKET_ID,
+            MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE
+        )
 
-        val bucketId = entry.key.removePrefix("bucket:")
+        runCatching {
+            resolver.query(uri, projection, pendingSelection(), null, sortClause())?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val bucketIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.ImageColumns.BUCKET_ID)
+                val bucketNameIndex = cursor.getColumnIndexOrThrow(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
+                val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+
+                while (cursor.moveToNext()) {
+                    val bucketId = cursor.getString(bucketIdIndex) ?: continue
+                    val bucketName = cursor.getString(bucketNameIndex) ?: "Без альбома"
+
+                    val bucket = buckets.getOrPut(bucketId) {
+                        Bucket(
+                            id = bucketId,
+                            name = bucketName,
+                            coverUri = ContentUris.withAppendedId(uri, cursor.getLong(idIndex)).toString()
+                        )
+                    }
+
+                    bucket.count++
+                    bucket.size += cursor.getLong(sizeIndex)
+                }
+            }
+        }
+    }
+
+    private fun queryCollection(uri: Uri, video: Boolean, bucketId: String?): List<PickerEntry> {
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATE_ADDED
+        )
+
+        val selection = StringBuilder()
+        val args = mutableListOf<String>()
+
+        if (bucketId != null) {
+            selection.append("${MediaStore.Images.ImageColumns.BUCKET_ID} = ?")
+            args += bucketId
+        }
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            if (selection.isNotEmpty()) selection.append(" AND ")
+            selection.append("${MediaStore.MediaColumns.IS_PENDING} = 0")
+        }
+
         val result = mutableListOf<PickerEntry>()
 
-        query(
-            selection = "${MediaStore.Files.FileColumns.BUCKET_ID} = ?",
-            args = arrayOf(bucketId)
-        ).use { cursor ->
-            if (cursor == null) return@withContext emptyList()
+        runCatching {
+            resolver.query(
+                uri,
+                projection,
+                selection.toString().ifEmpty { null },
+                args.toTypedArray().ifEmpty { null },
+                sortClause()
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val modifiedIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val addedIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
 
-            val idIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val nameIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
-            val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
-            val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
-            val dateIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
-            val mediaTypeIndex = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                while (cursor.moveToNext()) {
+                    val contentUri = ContentUris.withAppendedId(uri, cursor.getLong(idIndex)).toString()
+                    val modified = cursor.getLong(modifiedIndex)
+                    val added = cursor.getLong(addedIndex)
+                    val timestamp = (if (modified > 0) modified else added) * 1000L
 
-            while (cursor.moveToNext()) {
-                val uri = mediaUri(cursor.getLong(idIndex), cursor.getInt(mediaTypeIndex))
-
-                result.add(
-                    PickerEntry(
-                        key = uri,
-                        name = cursor.getString(nameIndex) ?: "Файл",
-                        isDirectory = false,
-                        mimeType = cursor.getString(mimeIndex),
-                        sizeBytes = cursor.getLong(sizeIndex),
-                        modifiedAt = cursor.getLong(dateIndex) * 1000L,
-                        previewKey = uri
+                    result.add(
+                        PickerEntry(
+                            key = contentUri,
+                            name = cursor.getString(nameIndex) ?: "Файл",
+                            isDirectory = false,
+                            mimeType = cursor.getString(mimeIndex)
+                                ?: if (video) "video/mp4" else "image/jpeg",
+                            sizeBytes = cursor.getLong(sizeIndex),
+                            modifiedAt = timestamp,
+                            previewKey = contentUri
+                        )
                     )
-                )
+                }
             }
         }
 
-        result
+        return result
     }
 
-    override suspend fun open(entry: PickerEntry): InputStream {
-        return resolver.openInputStream(Uri.parse(entry.key))
-            ?: error("Не удалось открыть ${entry.name}")
-    }
-
-    private fun query(selection: String?, args: Array<String>?) = resolver.query(
-        collection,
-        projection,
-        selection?.let {
-            "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?) AND ($it)"
-        } ?: "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?)",
-        (arrayOf(
-            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
-        ) + (args ?: emptyArray())),
-        "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
-    )
-
-    private fun mediaUri(id: Long, mediaType: Int): String {
-        val base = if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+    private fun pendingSelection(): String? {
+        return if (Build.VERSION.SDK_INT >= 29) {
+            "${MediaStore.MediaColumns.IS_PENDING} = 0"
         } else {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            null
         }
-
-        return ContentUris.withAppendedId(base, id).toString()
     }
+
+    private fun sortClause(): String = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
 
     private class Bucket(
         val id: String,
@@ -147,6 +184,10 @@ class MediaPickerSource(
         var count: Int = 0,
         var size: Long = 0L
     )
+
+    private companion object {
+        const val BUCKET_PREFIX = "bucket:"
+    }
 }
 
 class FilePickerSource(

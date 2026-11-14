@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
@@ -47,14 +49,13 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -66,16 +67,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.notes.domain.repository.PickerEntry
 import com.google.notes.presentation.vault.VaultTrip
 
@@ -91,6 +91,9 @@ fun PickerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scheme = MaterialTheme.colorScheme
 
+    val allVisibleSelected = state.entries.isNotEmpty() &&
+        state.entries.all { it.key in state.selected }
+
     val mediaPermissions = if (Build.VERSION.SDK_INT >= 33) {
         arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
     } else {
@@ -102,14 +105,16 @@ fun PickerScreen(
     ) {
         presenter.onPermissions(
             mediaGranted = hasMediaAccess(context),
-            filesGranted = hasFilesAccess()
+            filesGranted = hasFilesAccess(),
+            mediaPartial = hasPartialMediaAccess(context)
         )
     }
 
     fun refreshPermissions() {
         presenter.onPermissions(
             mediaGranted = hasMediaAccess(context),
-            filesGranted = hasFilesAccess()
+            filesGranted = hasFilesAccess(),
+            mediaPartial = hasPartialMediaAccess(context)
         )
     }
 
@@ -146,20 +151,14 @@ fun PickerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (state.selected.isEmpty()) {
-                                "Выбрано: 0"
-                            } else {
-                                "Выбрано: ${state.selected.size}"
-                            },
+                            text = "Выбрано: ${state.selected.size}",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = { if (!presenter.back()) onClose() }
-                    ) {
+                    IconButton(onClick = { if (!presenter.back()) onClose() }) {
                         Icon(
                             imageVector = if (state.path.isEmpty()) Icons.Default.Close else Icons.Default.ArrowBack,
                             contentDescription = "Назад"
@@ -173,18 +172,27 @@ fun PickerScreen(
                             contentDescription = "Список или сетка"
                         )
                     }
+
                     IconButton(
-                        onClick = presenter::selectAll,
+                        onClick = presenter::toggleSelectAll,
                         enabled = state.entries.isNotEmpty()
                     ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = "Выбрать всё")
+                        Icon(
+                            imageVector = if (allVisibleSelected) Icons.Default.Clear else Icons.Default.CheckCircle,
+                            contentDescription = if (allVisibleSelected) "Сбросить выделение" else "Выбрать всё",
+                            tint = if (allVisibleSelected) scheme.primary else scheme.onSurfaceVariant
+                        )
                     }
                 }
             )
         },
         bottomBar = {
             Surface(color = scheme.surface, shadowElevation = 8.dp) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                ) {
                     if (state.importing) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(8.dp))
@@ -194,26 +202,16 @@ fun PickerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(12.dp))
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = presenter::clearSelection,
-                            enabled = state.selected.isNotEmpty() && !state.importing
-                        ) {
-                            Text("Сбросить")
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        Button(
-                            onClick = { presenter.importSelected(onImported) },
-                            enabled = state.selected.isNotEmpty() && !state.importing,
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Text("Добавить (${state.selected.size})")
-                        }
+                    Button(
+                        onClick = { presenter.importSelected(onImported) },
+                        enabled = state.selected.isNotEmpty() && !state.importing,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text("Добавить (${state.selected.size})")
                     }
                 }
             }
@@ -224,17 +222,69 @@ fun PickerScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            TabRow(selectedTabIndex = if (state.tab == PickerTab.PHOTOS) 0 else 1) {
-                Tab(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
                     selected = state.tab == PickerTab.PHOTOS,
                     onClick = { presenter.setTab(PickerTab.PHOTOS) },
-                    text = { Text("Фото") }
+                    label = { Text("Фото") }
                 )
-                Tab(
+
+                FilterChip(
                     selected = state.tab == PickerTab.FILES,
                     onClick = { presenter.setTab(PickerTab.FILES) },
-                    text = { Text("Файлы") }
+                    label = { Text("Файлы") }
                 )
+            }
+
+            if (state.tab == PickerTab.PHOTOS && state.path.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = state.grouping == MediaGrouping.ALL,
+                        onClick = { presenter.setGrouping(MediaGrouping.ALL) },
+                        label = { Text("Все фото") }
+                    )
+
+                    FilterChip(
+                        selected = state.grouping == MediaGrouping.ALBUMS,
+                        onClick = { presenter.setGrouping(MediaGrouping.ALBUMS) },
+                        label = { Text("Альбомы") }
+                    )
+                }
+            }
+
+            if (state.tab == PickerTab.PHOTOS && state.mediaPartial) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Доступ только к выбранным фото",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { permissionLauncher.launch(mediaPermissions) }) {
+                            Text("Показать все")
+                        }
+                    }
+                }
             }
 
             if (state.path.isNotEmpty()) {
@@ -295,7 +345,9 @@ fun PickerScreen(
                         Text(
                             text = state.error ?: "",
                             color = scheme.error,
-                            modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp)
                         )
                     }
 
@@ -320,7 +372,7 @@ fun PickerScreen(
                                     entry = entry,
                                     selected = entry.key in state.selected,
                                     onOpen = { presenter.open(entry) },
-                                    onSelect = { presenter.toggleSelection(entry.key) }
+                                    onSelect = { presenter.toggleSelection(entry) }
                                 )
                             }
                         }
@@ -337,7 +389,7 @@ fun PickerScreen(
                                     entry = entry,
                                     selected = entry.key in state.selected,
                                     onOpen = { presenter.open(entry) },
-                                    onSelect = { presenter.toggleSelection(entry.key) }
+                                    onSelect = { presenter.toggleSelection(entry) }
                                 )
                             }
                         }
@@ -371,28 +423,24 @@ private fun GridTile(
             )
             .combinedClickable(onClick = onOpen, onLongClick = onSelect)
     ) {
-        when {
-            thumbnail != null -> {
-                androidx.compose.foundation.Image(
-                    bitmap = thumbnail.asImageBitmap(),
-                    contentDescription = entry.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+        if (thumbnail != null) {
+            androidx.compose.foundation.Image(
+                bitmap = thumbnail.asImageBitmap(),
+                contentDescription = entry.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = entryIcon(entry),
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp),
+                    tint = if (entry.isDirectory) scheme.primary else scheme.onSurfaceVariant
                 )
-            }
-
-            else -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = entryIcon(entry),
-                        contentDescription = null,
-                        modifier = Modifier.size(34.dp),
-                        tint = if (entry.isDirectory) scheme.primary else scheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
@@ -415,7 +463,9 @@ private fun GridTile(
         SelectionBadge(
             selected = selected,
             onClick = onSelect,
-            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp)
         )
     }
 }
@@ -473,10 +523,7 @@ private fun ListRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = when {
-                    entry.isDirectory -> "${entry.childCount} элем."
-                    else -> formatSize(entry.sizeBytes)
-                },
+                text = if (entry.isDirectory) "${entry.childCount} элем." else formatSize(entry.sizeBytes),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant
             )
@@ -545,7 +592,7 @@ private fun PermissionRequest(
 
         Text(
             text = if (tab == PickerTab.PHOTOS) {
-                "Разрешите чтение фото и видео, чтобы выбрать их для импорта."
+                "Разрешите чтение фото и видео. Выберите «Разрешить всё», иначе будут видны только отмеченные снимки."
             } else {
                 "Для просмотра папок на Android 11+ включите «Доступ ко всем файлам». Хранилище не закроется — вернитесь назад после включения."
             },
@@ -580,16 +627,26 @@ private fun formatSize(bytes: Long): String {
     return String.format("%.2f ГБ", mb / 1024.0)
 }
 
-private fun hasMediaAccess(context: android.content.Context): Boolean {
-    val permissions = if (Build.VERSION.SDK_INT >= 33) {
-        listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-    } else {
-        listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    }
+private fun granted(context: android.content.Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+}
 
-    return permissions.any {
-        ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+private fun hasMediaAccess(context: android.content.Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= 33) {
+        granted(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+            granted(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+            (Build.VERSION.SDK_INT >= 34 &&
+                granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
+    } else {
+        granted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
     }
+}
+
+private fun hasPartialMediaAccess(context: android.content.Context): Boolean {
+    return Build.VERSION.SDK_INT >= 34 &&
+        granted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) &&
+        !granted(context, Manifest.permission.READ_MEDIA_IMAGES)
 }
 
 private fun hasFilesAccess(): Boolean {

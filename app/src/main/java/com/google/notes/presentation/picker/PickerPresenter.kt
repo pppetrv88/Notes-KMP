@@ -1,5 +1,6 @@
 package com.google.notes.presentation.picker
 
+import com.google.notes.domain.repository.GroupedPickerSource
 import com.google.notes.domain.repository.PickerEntry
 import com.google.notes.domain.repository.PickerSource
 import com.google.notes.domain.usecase.ImportEntries
@@ -14,14 +15,18 @@ enum class PickerTab { PHOTOS, FILES }
 
 enum class PickerView { GRID, LIST }
 
+enum class MediaGrouping { ALL, ALBUMS }
+
 data class PickerUiState(
     val tab: PickerTab = PickerTab.PHOTOS,
     val view: PickerView = PickerView.GRID,
+    val grouping: MediaGrouping = MediaGrouping.ALL,
     val path: List<PickerEntry> = emptyList(),
     val entries: List<PickerEntry> = emptyList(),
     val selected: Set<String> = emptySet(),
     val loading: Boolean = true,
     val mediaGranted: Boolean = false,
+    val mediaPartial: Boolean = false,
     val filesGranted: Boolean = false,
     val importing: Boolean = false,
     val importedCount: Int = 0,
@@ -46,14 +51,24 @@ class PickerPresenter(
     private val _state = MutableStateFlow(PickerUiState())
     val state: StateFlow<PickerUiState> = _state.asStateFlow()
 
+    private val selectedEntries = linkedMapOf<String, PickerEntry>()
+
     private val source: PickerSource
         get() = if (_state.value.tab == PickerTab.PHOTOS) mediaSource else fileSource
 
-    fun onPermissions(mediaGranted: Boolean, filesGranted: Boolean) {
+    fun onPermissions(
+        mediaGranted: Boolean,
+        filesGranted: Boolean,
+        mediaPartial: Boolean
+    ) {
         val before = _state.value.needsPermission
 
         _state.update {
-            it.copy(mediaGranted = mediaGranted, filesGranted = filesGranted)
+            it.copy(
+                mediaGranted = mediaGranted,
+                filesGranted = filesGranted,
+                mediaPartial = mediaPartial
+            )
         }
 
         if (before && !_state.value.needsPermission) {
@@ -64,6 +79,8 @@ class PickerPresenter(
     fun setTab(tab: PickerTab) {
         if (_state.value.tab == tab) return
 
+        selectedEntries.clear()
+
         _state.update {
             it.copy(
                 tab = tab,
@@ -71,6 +88,24 @@ class PickerPresenter(
                 entries = emptyList(),
                 selected = emptySet(),
                 view = if (tab == PickerTab.PHOTOS) PickerView.GRID else PickerView.LIST,
+                error = null
+            )
+        }
+
+        reload()
+    }
+
+    fun setGrouping(grouping: MediaGrouping) {
+        if (_state.value.grouping == grouping) return
+
+        selectedEntries.clear()
+
+        _state.update {
+            it.copy(
+                grouping = grouping,
+                path = emptyList(),
+                entries = emptyList(),
+                selected = emptySet(),
                 error = null
             )
         }
@@ -87,22 +122,31 @@ class PickerPresenter(
     }
 
     fun reload() {
-        val currentPath = _state.value.path
+        val snapshot = _state.value
+        val currentSource = source
 
         _state.update { it.copy(loading = true, error = null) }
 
         scope.launch {
             try {
-                val entries = if (currentPath.isEmpty()) {
-                    source.roots()
-                } else {
-                    source.children(currentPath.last())
+                val entries = when {
+                    snapshot.path.isNotEmpty() -> currentSource.children(snapshot.path.last())
+
+                    snapshot.tab == PickerTab.PHOTOS &&
+                        snapshot.grouping == MediaGrouping.ALBUMS &&
+                        currentSource is GroupedPickerSource -> currentSource.groups()
+
+                    else -> currentSource.roots()
                 }
 
                 _state.update { it.copy(entries = entries, loading = false) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(loading = false, entries = emptyList(), error = "Не удалось прочитать содержимое")
+                    it.copy(
+                        loading = false,
+                        entries = emptyList(),
+                        error = "Не удалось прочитать содержимое"
+                    )
                 }
             }
         }
@@ -110,7 +154,7 @@ class PickerPresenter(
 
     fun open(entry: PickerEntry) {
         if (!entry.isDirectory) {
-            toggleSelection(entry.key)
+            toggleSelection(entry)
             return
         }
 
@@ -127,27 +171,42 @@ class PickerPresenter(
         return true
     }
 
-    fun toggleSelection(key: String) {
-        _state.update {
-            it.copy(
-                selected = if (key in it.selected) it.selected - key else it.selected + key
-            )
+    fun toggleSelection(entry: PickerEntry) {
+        if (selectedEntries.containsKey(entry.key)) {
+            selectedEntries.remove(entry.key)
+        } else {
+            selectedEntries[entry.key] = entry
         }
+
+        syncSelection()
     }
 
-    fun selectAll() {
-        _state.update { it.copy(selected = it.entries.map { entry -> entry.key }.toSet()) }
+    fun toggleSelectAll() {
+        val visible = _state.value.entries
+        val allVisibleSelected = visible.isNotEmpty() &&
+            visible.all { selectedEntries.containsKey(it.key) }
+
+        if (allVisibleSelected) {
+            selectedEntries.clear()
+        } else {
+            visible.forEach { entry ->
+                selectedEntries[entry.key] = entry
+            }
+        }
+
+        syncSelection()
     }
 
     fun clearSelection() {
-        _state.update { it.copy(selected = emptySet()) }
+        selectedEntries.clear()
+        syncSelection()
     }
 
     fun importSelected(onFinished: (Int, Int) -> Unit) {
         val snapshot = _state.value
-        if (snapshot.importing || snapshot.selected.isEmpty()) return
+        if (snapshot.importing || selectedEntries.isEmpty()) return
 
-        val chosen = snapshot.entries.filter { it.key in snapshot.selected }
+        val chosen = selectedEntries.values.toList()
         val chosenSource = source
 
         _state.update {
@@ -170,17 +229,19 @@ class PickerPresenter(
                     }
                 )
             } catch (e: Exception) {
-                _state.update {
-                    it.copy(importing = false, error = "Импорт прерван")
-                }
+                _state.update { it.copy(importing = false, error = "Импорт прерван") }
                 return@launch
             }
 
-            _state.update {
-                it.copy(importing = false, selected = emptySet())
-            }
+            selectedEntries.clear()
+
+            _state.update { it.copy(importing = false, selected = emptySet()) }
 
             onFinished(result.imported, result.failed)
         }
+    }
+
+    private fun syncSelection() {
+        _state.update { it.copy(selected = selectedEntries.keys.toSet()) }
     }
 }
