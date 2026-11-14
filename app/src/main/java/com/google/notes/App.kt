@@ -1,13 +1,22 @@
 package com.google.notes
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.google.notes.di.AppContainer
+import com.google.notes.di.VaultGraph
 import com.google.notes.presentation.browser.BrowserScreen
 import com.google.notes.presentation.editor.EditorScreen
+import com.google.notes.presentation.vault.VaultActivity
+import com.google.notes.presentation.vault.VaultPinSheet
+import com.google.notes.presentation.vault.VaultSession
 
 sealed interface Route {
 
@@ -18,9 +27,13 @@ sealed interface Route {
 
 @Composable
 fun App() {
+    val context = LocalContext.current
+
     val backStack = remember {
         mutableStateListOf<Route>(Route.Browser(0L))
     }
+
+    var showVaultPin by remember { mutableStateOf(false) }
 
     val current = backStack.last()
 
@@ -51,6 +64,9 @@ fun App() {
                     { backStack.removeLast() }
                 } else {
                     null
+                },
+                onOpenVault = {
+                    showVaultPin = true
                 }
             )
         }
@@ -72,5 +88,20 @@ fun App() {
                 }
             )
         }
+    }
+
+    if (showVaultPin) {
+        VaultPinSheet(
+            onDismiss = { showVaultPin = false },
+            onUnlocked = { repository ->
+                VaultSession.unlock(VaultGraph(repository))
+                showVaultPin = false
+
+                context.startActivity(
+                    Intent(context, VaultActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
     }
 }

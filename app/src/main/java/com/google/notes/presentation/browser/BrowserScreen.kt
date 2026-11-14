@@ -44,10 +44,12 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -94,6 +96,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -128,12 +131,15 @@ fun BrowserScreen(
     presenter: BrowserPresenter,
     onOpenFolder: (Long) -> Unit,
     onOpenNote: (Long) -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    onOpenVault: (() -> Unit)? = null,
+    extraFabItems: List<ExpandableFabItem> = emptyList(),
+    snackbarHostState: SnackbarHostState? = null
 ) {
     val state by presenter.state.collectAsState()
     val listState = rememberLazyListState()
     val searchListState = rememberLazyListState()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val hostState = snackbarHostState ?: remember { SnackbarHostState() }
     val searchFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -149,11 +155,11 @@ fun BrowserScreen(
         canDropInto = presenter::canDropInto
     )
 
-    val fabItems = remember(presenter) {
+    val fabItems = remember(presenter, extraFabItems) {
         createMenuItems(
             onCreateFolder = { showFolderDialog = true },
             onCreateNote = presenter::onCreateNote
-        )
+        ) + extraFabItems
     }
 
     LaunchedEffect(presenter) {
@@ -162,11 +168,11 @@ fun BrowserScreen(
                 is BrowserEvent.OpenNote -> onOpenNote(event.noteId)
 
                 is BrowserEvent.Message -> scope.launch {
-                    snackbarHostState.showSnackbar(event.text)
+                    hostState.showSnackbar(event.text)
                 }
 
                 is BrowserEvent.Deleted -> scope.launch {
-                    val result = snackbarHostState.showSnackbar(
+                    val result = hostState.showSnackbar(
                         message = "Удалено: ${event.title}",
                         actionLabel = "Отменить",
                         duration = SnackbarDuration.Long
@@ -232,7 +238,7 @@ fun BrowserScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(hostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -441,6 +447,7 @@ fun BrowserScreen(
                                                 when (node.type) {
                                                     NodeType.FOLDER -> onOpenFolder(node.id)
                                                     NodeType.NOTE -> onOpenNote(node.id)
+                                                    NodeType.FILE -> onOpenNote(node.id)
                                                 }
                                             },
                                             onMoveUp = { presenter.moveUp(node.id) },
@@ -495,7 +502,8 @@ fun BrowserScreen(
             if (!state.reorderMode && !state.searchActive) {
                 ExpandableFab(
                     items = fabItems,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    onLongPress = onOpenVault
                 )
             }
         }
@@ -645,6 +653,7 @@ private fun SearchResults(
                             when (hit.node.type) {
                                 NodeType.FOLDER -> onOpenFolder(hit.node.id)
                                 NodeType.NOTE -> onOpenNote(hit.node.id)
+                                NodeType.FILE -> onOpenNote(hit.node.id)
                             }
                         }
                     )
@@ -661,7 +670,6 @@ private fun SearchResultCard(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isFolder = hit.node.type == NodeType.FOLDER
 
     Surface(
         modifier = modifier
@@ -681,15 +689,13 @@ private fun SearchResultCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(15.dp))
-                    .background(
-                        if (isFolder) scheme.primaryContainer else scheme.secondaryContainer
-                    ),
+                    .background(scheme.secondaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isFolder) Icons.Default.Folder else Icons.Default.Description,
+                    imageVector = nodeIcon(hit.node),
                     contentDescription = null,
-                    tint = if (isFolder) scheme.onPrimaryContainer else scheme.onSecondaryContainer
+                    tint = scheme.onSecondaryContainer
                 )
             }
 
@@ -747,7 +753,7 @@ private fun SearchResultCard(
 
 @Composable
 private fun SearchPlaceholder(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier
@@ -807,6 +813,19 @@ private fun highlighted(
             append(segment.text)
         }
     }
+}
+
+private fun nodeIcon(node: NoteNode): ImageVector = when {
+    node.type == NodeType.FOLDER -> Icons.Default.Folder
+    node.type == NodeType.FILE && node.mimeType?.startsWith("image/") == true -> Icons.Default.Image
+    node.type == NodeType.FILE && node.mimeType?.startsWith("video/") == true -> Icons.Default.Videocam
+    else -> Icons.Default.Description
+}
+
+private fun nodeKindLabel(node: NoteNode): String = when (node.type) {
+    NodeType.FOLDER -> "Папка"
+    NodeType.NOTE -> "Заметка"
+    NodeType.FILE -> node.mimeType ?: "Файл"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -929,8 +948,7 @@ private fun NodeCard(
                     imageVector = when {
                         reorderMode -> Icons.Default.DragHandle
                         isArmedTarget -> Icons.Default.FolderOpen
-                        isFolder -> Icons.Default.Folder
-                        else -> Icons.Default.Description
+                        else -> nodeIcon(node)
                     },
                     contentDescription = if (reorderMode) "Перетащить" else null,
                     tint = when {
@@ -953,10 +971,10 @@ private fun NodeCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = when {
-                        isArmedTarget -> "Отпустите — переместится внутрь"
-                        isFolder -> "Папка"
-                        else -> "Заметка"
+                    text = if (isArmedTarget) {
+                        "Отпустите — переместится внутрь"
+                    } else {
+                        nodeKindLabel(node)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isArmedTarget) {
@@ -1047,7 +1065,6 @@ private fun DragGhostCard(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isFolder = node.type == NodeType.FOLDER
 
     Surface(
         modifier = modifier,
@@ -1073,11 +1090,7 @@ private fun DragGhostCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = when {
-                        armed -> Icons.Default.FolderOpen
-                        isFolder -> Icons.Default.Folder
-                        else -> Icons.Default.Description
-                    },
+                    imageVector = if (armed) Icons.Default.FolderOpen else nodeIcon(node),
                     contentDescription = null,
                     tint = if (armed) scheme.onPrimary else scheme.onSecondaryContainer
                 )
@@ -1359,7 +1372,7 @@ private fun DeleteConfirmDialog(
                 tint = scheme.error
             )
         },
-        title = { Text(if (isFolder) "Удалить папку?" else "Удалить заметку?") },
+        title = { Text(if (isFolder) "Удалить папку?" else "Удалить элемент?") },
         text = {
             Column {
                 Text(

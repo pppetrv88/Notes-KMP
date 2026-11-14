@@ -1,0 +1,171 @@
+package com.google.notes.presentation.vault
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.google.notes.di.VaultGraph
+import com.google.notes.domain.model.NodeType
+import com.google.notes.domain.model.NoteNode
+import com.google.notes.presentation.browser.BrowserScreen
+import com.google.notes.presentation.components.ExpandableFabItem
+import com.google.notes.presentation.editor.EditorScreen
+import com.google.notes.presentation.picker.PickerScreen
+import com.google.notes.presentation.viewer.AttachmentScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private sealed interface VaultRoute {
+
+    data class Browser(val folderId: Long) : VaultRoute
+
+    data class Editor(val noteId: Long) : VaultRoute
+
+    data class Picker(val targetFolderId: Long) : VaultRoute
+
+    data class Attachment(val nodeId: Long) : VaultRoute
+}
+
+@Composable
+fun VaultRoot(onExit: () -> Unit) {
+    val graph by VaultSession.graph.collectAsState()
+    val current = graph
+
+    if (current == null) {
+        LaunchedEffect(Unit) { onExit() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        )
+
+        return
+    }
+
+    VaultNavHost(graph = current, onExit = onExit)
+}
+
+@Composable
+private fun VaultNavHost(
+    graph: VaultGraph,
+    onExit: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val backStack = remember {
+        mutableStateListOf<VaultRoute>(VaultRoute.Browser(NoteNode.ROOT_ID))
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingMessage by remember { mutableStateOf<String?>(null) }
+
+    val current = backStack.last()
+
+    BackHandler(enabled = true) {
+        if (backStack.size > 1) backStack.removeLast() else onExit()
+    }
+
+    LaunchedEffect(pendingMessage) {
+        val message = pendingMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        pendingMessage = null
+    }
+
+    when (current) {
+        is VaultRoute.Browser -> {
+            val presenter = remember(current.folderId) {
+                graph.browserPresenter(current.folderId, scope)
+            }
+
+            val extraItems = remember(current.folderId) {
+                listOf(
+                    ExpandableFabItem(
+                        label = "Фото и файлы",
+                        icon = Icons.Default.PhotoLibrary,
+                        onClick = { backStack.add(VaultRoute.Picker(current.folderId)) }
+                    )
+                )
+            }
+
+            BrowserScreen(
+                presenter = presenter,
+                onOpenFolder = { backStack.add(VaultRoute.Browser(it)) },
+                onOpenNote = { noteId ->
+                    scope.launch {
+                        val node = withContext(Dispatchers.IO) { graph.nodes.getNode(noteId) }
+
+                        if (node?.type == NodeType.FILE) {
+                            backStack.add(VaultRoute.Attachment(noteId))
+                        } else {
+                            backStack.add(VaultRoute.Editor(noteId))
+                        }
+                    }
+                },
+                onBack = if (backStack.size > 1) {
+                    { backStack.removeLast() }
+                } else {
+                    null
+                },
+                extraFabItems = extraItems,
+                snackbarHostState = snackbarHostState
+            )
+        }
+
+        is VaultRoute.Editor -> {
+            val presenter = remember(current.noteId) {
+                graph.editorPresenter(current.noteId, scope)
+            }
+
+            EditorScreen(
+                presenter = presenter,
+                onBack = { backStack.removeLast() }
+            )
+        }
+
+        is VaultRoute.Picker -> {
+            val presenter = remember(current.targetFolderId) {
+                graph.pickerPresenter(context, current.targetFolderId, scope)
+            }
+
+            PickerScreen(
+                presenter = presenter,
+                onClose = { backStack.removeLast() },
+                onImported = { imported, failed ->
+                    pendingMessage = if (failed == 0) {
+                        "Добавлено: $imported"
+                    } else {
+                        "Добавлено: $imported, с ошибками: $failed"
+                    }
+                    backStack.removeLast()
+                }
+            )
+        }
+
+        is VaultRoute.Attachment -> {
+            AttachmentScreen(
+                nodeId = current.nodeId,
+                nodes = graph.nodes,
+                attachments = graph.attachments,
+                onBack = { backStack.removeLast() }
+            )
+        }
+    }
+}

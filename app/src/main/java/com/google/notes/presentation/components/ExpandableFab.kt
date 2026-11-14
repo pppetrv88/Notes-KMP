@@ -12,8 +12,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +59,8 @@ data class ExpandableFabItem(
 @Composable
 fun ExpandableFab(
     items: List<ExpandableFabItem>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
 
@@ -65,17 +68,19 @@ fun ExpandableFab(
         items = items,
         expanded = expanded,
         onExpandedChange = { expanded = it },
-        modifier = modifier
+        modifier = modifier,
+        onLongPress = onLongPress
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ExpandableFab(
     items: List<ExpandableFabItem>,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -137,33 +142,58 @@ fun ExpandableFab(
             }
         }
 
-        FloatingActionButton(
-            onClick = {
-                if (items.isNotEmpty()) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onExpandedChange(!expanded)
-                }
-            },
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(FabMargin)
-                .size(FabSize),
-            shape = CircleShape,
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+                .size(FabSize)
         ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = if (expanded) {
-                    "Закрыть меню"
-                } else {
-                    "Открыть меню"
+            FloatingActionButton(
+                onClick = {
+                    if (onLongPress == null && items.isNotEmpty()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onExpandedChange(!expanded)
+                    }
                 },
-                modifier = Modifier
-                    .size(30.dp)
-                    .rotate(iconRotation)
-            )
+                modifier = Modifier.fillMaxSize(),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = if (expanded) {
+                        "Закрыть меню"
+                    } else {
+                        "Открыть меню"
+                    },
+                    modifier = Modifier
+                        .size(30.dp)
+                        .rotate(iconRotation)
+                )
+            }
+
+            if (onLongPress != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (items.isNotEmpty()) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onExpandedChange(!expanded)
+                                }
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPress()
+                            }
+                        )
+                )
+            }
         }
     }
 }

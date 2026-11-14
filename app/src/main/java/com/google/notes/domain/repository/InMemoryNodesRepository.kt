@@ -5,18 +5,27 @@ import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.NodesRepository
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
-class InMemoryNodesRepository : NodesRepository {
+class InMemoryNodesRepository(
+    private val seedData: Boolean = true
+) : NodesRepository {
 
     private val nodes = MutableStateFlow<Map<Long, NoteNode>>(emptyMap())
     private val idCounter = AtomicLong(0L)
 
     init {
-        seed()
+        if (seedData) {
+            seed()
+        }
+    }
+
+    fun snapshot(): List<NoteNode> {
+        return nodes.value.values.toList()
     }
 
     private fun seed() {
@@ -78,20 +87,28 @@ class InMemoryNodesRepository : NodesRepository {
     }
 
     override suspend fun createFolder(parentId: Long, title: String): Long {
-        return createNode(
-            parentId = parentId,
-            type = NodeType.FOLDER,
-            title = title,
-            content = ""
-        )
+        return createNode(parentId, NodeType.FOLDER, title, "")
     }
 
     override suspend fun createNote(parentId: Long, title: String): Long {
+        return createNode(parentId, NodeType.NOTE, title, "")
+    }
+
+    override suspend fun createFile(
+        parentId: Long,
+        title: String,
+        mimeType: String?,
+        sizeBytes: Long,
+        attachmentId: String
+    ): Long {
         return createNode(
             parentId = parentId,
-            type = NodeType.NOTE,
+            type = NodeType.FILE,
             title = title,
-            content = ""
+            content = "",
+            mimeType = mimeType,
+            sizeBytes = sizeBytes,
+            attachmentId = attachmentId
         )
     }
 
@@ -151,6 +168,11 @@ class InMemoryNodesRepository : NodesRepository {
     override suspend fun restore(nodes: Collection<NoteNode>) {
         if (nodes.isEmpty()) return
 
+        val maxId = nodes.maxOfOrNull { it.id } ?: 0L
+        idCounter.accumulateAndGet(maxId) { current, incoming ->
+            max(current, incoming)
+        }
+
         this.nodes.update { current ->
             current + nodes.associateBy { it.id }
         }
@@ -180,7 +202,10 @@ class InMemoryNodesRepository : NodesRepository {
         parentId: Long,
         type: NodeType,
         title: String,
-        content: String
+        content: String,
+        mimeType: String? = null,
+        sizeBytes: Long = 0L,
+        attachmentId: String? = null
     ): Long {
         val id = nextId()
         val now = System.currentTimeMillis()
@@ -198,7 +223,10 @@ class InMemoryNodesRepository : NodesRepository {
                 content = content,
                 sortOrder = maxSort + SORT_STEP,
                 createdAt = now,
-                updatedAt = now
+                updatedAt = now,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                attachmentId = attachmentId
             )
 
             current + (id to newNode)
