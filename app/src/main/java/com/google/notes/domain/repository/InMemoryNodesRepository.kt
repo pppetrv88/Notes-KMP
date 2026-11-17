@@ -129,6 +129,47 @@ class InMemoryNodesRepository(
         )
     }
 
+    override suspend fun createGeoPoint(
+        parentId: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String,
+        attachmentId: String?
+    ): Long {
+        return createNode(
+            parentId = parentId,
+            type = NodeType.GEO_POINT,
+            title = title,
+            content = description,
+            attachmentId = attachmentId,
+            latitude = latitude,
+            longitude = longitude
+        )
+    }
+
+    override suspend fun setAttachment(
+        id: Long,
+        attachmentId: String?,
+        mimeType: String?,
+        sizeBytes: Long
+    ) {
+        val now = System.currentTimeMillis()
+
+        nodes.update { current ->
+            val node = current[id] ?: return@update current
+
+            current + (
+                    id to node.copy(
+                        attachmentId = attachmentId,
+                        mimeType = mimeType ?: node.mimeType,
+                        sizeBytes = sizeBytes,
+                        updatedAt = now
+                    )
+                    )
+        }
+    }
+
     override suspend fun updateTitle(id: Long, title: String) {
         val now = System.currentTimeMillis()
 

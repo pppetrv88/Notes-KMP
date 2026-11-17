@@ -32,6 +32,7 @@ import com.google.notes.presentation.picker.PickerScreen
 import com.google.notes.presentation.settings.OfflineMapsScreen
 import com.google.notes.presentation.settings.SettingsScreen
 import com.google.notes.presentation.viewer.AttachmentScreen
+import com.google.notes.presentation.geo.GeoPointScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +45,8 @@ private sealed interface VaultRoute {
     data class GeoPicker(val targetFolderId: Long) : VaultRoute
     data object Settings : VaultRoute
     data object OfflineMaps : VaultRoute
+
+    data class GeoPoint(val nodeId: Long) : VaultRoute
 }
 
 @Composable
@@ -123,10 +126,11 @@ private fun VaultNavHost(
                 onOpenNote = { noteId ->
                     scope.launch {
                         val node = withContext(Dispatchers.IO) { graph.nodes.getNode(noteId) }
-                        if (node?.type == NodeType.GEO_POINT || node?.type == NodeType.FILE) {
-                            backStack.add(VaultRoute.Attachment(noteId))
-                        } else {
-                            backStack.add(VaultRoute.Editor(noteId))
+
+                        when (node?.type) {
+                            NodeType.GEO_POINT -> backStack.add(VaultRoute.GeoPoint(noteId))
+                            NodeType.FILE -> backStack.add(VaultRoute.Attachment(noteId))
+                            else -> backStack.add(VaultRoute.Editor(noteId))
                         }
                     }
                 },
@@ -176,9 +180,11 @@ private fun VaultNavHost(
 
         is VaultRoute.GeoPicker -> {
             GeoPointPickerScreen(
+                nodes = graph.nodes,
+                attachments = graph.attachments,
                 onBack = { backStack.removeLast() },
                 onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) },
-                onConfirm = { title, lat, lon, description ->
+                onConfirm = { title, lat, lon, description, photoId ->
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             graph.nodes.createGeoPoint(
@@ -186,13 +192,24 @@ private fun VaultNavHost(
                                 title = title,
                                 latitude = lat,
                                 longitude = lon,
-                                description = description
+                                description = description,
+                                attachmentId = photoId
                             )
                         }
                         pendingMessage = "Геоточка сохранена"
                         backStack.removeLast()
                     }
                 }
+            )
+        }
+
+        is VaultRoute.GeoPoint -> {
+            GeoPointScreen(
+                nodeId = current.nodeId,
+                nodes = graph.nodes,
+                attachments = graph.attachments,
+                onBack = { backStack.removeLast() },
+                onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) }
             )
         }
 

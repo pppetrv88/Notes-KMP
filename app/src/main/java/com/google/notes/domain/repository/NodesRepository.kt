@@ -45,6 +45,22 @@ interface NodesRepository {
         description: String
     )
 
+    suspend fun createGeoPoint(
+        parentId: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String,
+        attachmentId: String? = null
+    ): Long
+
+    suspend fun setAttachment(
+        id: Long,
+        attachmentId: String?,
+        mimeType: String?,
+        sizeBytes: Long
+    )
+
     suspend fun move(id: Long, newParentId: Long)
 
     suspend fun delete(id: Long)
