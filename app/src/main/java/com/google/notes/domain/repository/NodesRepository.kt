@@ -25,9 +25,25 @@ interface NodesRepository {
         attachmentId: String
     ): Long
 
+    suspend fun createGeoPoint(
+        parentId: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String
+    ): Long
+
     suspend fun updateTitle(id: Long, title: String)
 
     suspend fun updateNote(id: Long, title: String, content: String)
+
+    suspend fun updateGeoPoint(
+        id: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String
+    )
 
     suspend fun move(id: Long, newParentId: Long)
 

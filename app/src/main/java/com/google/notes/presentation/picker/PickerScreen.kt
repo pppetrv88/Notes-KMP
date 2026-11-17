@@ -237,29 +237,8 @@ fun PickerScreen(
                 FilterChip(
                     selected = state.tab == PickerTab.FILES,
                     onClick = { presenter.setTab(PickerTab.FILES) },
-                    label = { Text("Файлы") }
+                    label = { Text("Все файлы") }
                 )
-            }
-
-            if (state.tab == PickerTab.PHOTOS && state.path.isEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = state.grouping == MediaGrouping.ALL,
-                        onClick = { presenter.setGrouping(MediaGrouping.ALL) },
-                        label = { Text("Все фото") }
-                    )
-
-                    FilterChip(
-                        selected = state.grouping == MediaGrouping.ALBUMS,
-                        onClick = { presenter.setGrouping(MediaGrouping.ALBUMS) },
-                        label = { Text("Альбомы") }
-                    )
-                }
             }
 
             if (state.tab == PickerTab.PHOTOS && state.mediaPartial) {

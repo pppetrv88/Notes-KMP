@@ -3,7 +3,8 @@ package com.google.notes.domain.model
 enum class NodeType {
     FOLDER,
     NOTE,
-    FILE
+    FILE,
+    GEO_POINT
 }
 
 data class NoteNode(
@@ -17,7 +18,9 @@ data class NoteNode(
     val updatedAt: Long,
     val mimeType: String? = null,
     val sizeBytes: Long = 0L,
-    val attachmentId: String? = null
+    val attachmentId: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 ) {
     companion object {
         const val ROOT_ID = 0L

@@ -54,4 +54,33 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // MapLibre
+    implementation("org.maplibre.gl:android-sdk:11.7.0")
+    implementation("org.maplibre.gl:android-plugin-annotation-v9:3.0.0")
+
+    // GraphHopper 5.0 для оффлайн-роутинга
+    implementation("com.graphhopper:graphhopper-core:5.0") {
+        // Исключаем проблемные транзитивные зависимости
+        exclude(group = "com.fasterxml.jackson.dataformat", module = "jackson-dataformat-xml")
+    }
+
+    // ВЕРСИИ, СОВМЕСТИМЫЕ С GraphHopper 5.0:
+    implementation("org.slf4j:slf4j-android:1.7.36")
+    implementation("net.sf.trove4j:trove4j:3.0.3")
+    implementation("com.carrotsearch:hppc:0.7.3")  // ← ВАЖНО: 0.7.3, а не 0.9.1!
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.15.2")
+
+    // Локальный сервер
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+
+    // OCR
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    // Google Play Services для GPS
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+    
+    // Coroutines для задач Google Play Services
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
 }
