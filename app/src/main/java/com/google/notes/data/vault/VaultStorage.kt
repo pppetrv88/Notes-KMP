@@ -229,6 +229,8 @@ internal object VaultJson {
                     .put("mime", node.mimeType ?: JSONObject.NULL)
                     .put("size", node.sizeBytes)
                     .put("attachment", node.attachmentId ?: JSONObject.NULL)
+                    .put("lat", node.latitude ?: JSONObject.NULL)
+                    .put("lon", node.longitude ?: JSONObject.NULL)
             )
         }
 
@@ -254,7 +256,9 @@ internal object VaultJson {
                     updatedAt = obj.getLong("updatedAt"),
                     mimeType = obj.optString("mime").takeIf { it.isNotEmpty() },
                     sizeBytes = obj.optLong("size", 0L),
-                    attachmentId = obj.optString("attachment").takeIf { it.isNotEmpty() }
+                    attachmentId = obj.optString("attachment").takeIf { it.isNotEmpty() },
+                    latitude = if (obj.has("lat") && !obj.isNull("lat")) obj.getDouble("lat") else null,
+                    longitude = if (obj.has("lon") && !obj.isNull("lon")) obj.getDouble("lon") else null
                 )
             )
         }

@@ -112,6 +112,23 @@ class InMemoryNodesRepository(
         )
     }
 
+    override suspend fun createGeoPoint(
+        parentId: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String
+    ): Long {
+        return createNode(
+            parentId = parentId,
+            type = NodeType.GEO_POINT,
+            title = title,
+            content = description,
+            latitude = latitude,
+            longitude = longitude
+        )
+    }
+
     override suspend fun updateTitle(id: Long, title: String) {
         val now = System.currentTimeMillis()
 
@@ -132,6 +149,30 @@ class InMemoryNodesRepository(
                 id to node.copy(
                     title = title,
                     content = content,
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    override suspend fun updateGeoPoint(
+        id: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String
+    ) {
+        val now = System.currentTimeMillis()
+
+        nodes.update { current ->
+            val node = current[id] ?: return@update current
+
+            current + (
+                id to node.copy(
+                    title = title,
+                    content = description,
+                    latitude = latitude,
+                    longitude = longitude,
                     updatedAt = now
                 )
             )
@@ -205,7 +246,9 @@ class InMemoryNodesRepository(
         content: String,
         mimeType: String? = null,
         sizeBytes: Long = 0L,
-        attachmentId: String? = null
+        attachmentId: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null
     ): Long {
         val id = nextId()
         val now = System.currentTimeMillis()
@@ -226,7 +269,9 @@ class InMemoryNodesRepository(
                 updatedAt = now,
                 mimeType = mimeType,
                 sizeBytes = sizeBytes,
-                attachmentId = attachmentId
+                attachmentId = attachmentId,
+                latitude = latitude,
+                longitude = longitude
             )
 
             current + (id to newNode)

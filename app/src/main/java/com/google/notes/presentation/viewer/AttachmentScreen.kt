@@ -34,6 +34,11 @@ import androidx.compose.material.icons.filled.ArrowBackIosNew
 import androidx.compose.material.icons.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -73,10 +79,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsControllerCompat
+import com.google.notes.domain.model.AttachmentKind
+import com.google.notes.domain.model.AttachmentKinds
 import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -88,7 +97,8 @@ fun AttachmentScreen(
     nodeId: Long,
     nodes: NodesRepository,
     attachments: AttachmentStore,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onEdit: ((Long) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,9 +136,10 @@ fun AttachmentScreen(
             return@LaunchedEffect
         }
 
+        // Включаем и файлы, и заметки в список с перелистыванием
         val siblings = withContext(Dispatchers.IO) {
             nodes.observeChildren(loaded.parentId).first()
-        }.filter { it.type == NodeType.FILE }
+        }.filter { it.type == NodeType.FILE || it.type == NodeType.NOTE }
 
         val list = if (siblings.any { it.id == nodeId }) siblings else listOf(loaded)
 
@@ -172,7 +183,7 @@ fun AttachmentScreen(
 
                         "Сохранено в Загрузки"
                     } else {
-                        val target = java.io.File(context.getExternalFilesDir(null), node.title)
+                        val target = File(context.getExternalFilesDir(null), node.title)
 
                         target.outputStream().use { output ->
                             attachments.open(attachmentId).use { input -> input.copyTo(output) }
@@ -210,8 +221,11 @@ fun AttachmentScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = activeNode?.let {
-                                "${it.mimeType ?: "файл"} · ${formatSize(it.sizeBytes)}"
+                            text = activeNode?.let { node ->
+                                when (node.type) {
+                                    NodeType.NOTE -> "заметка · ${formatSize(node.content.length.toLong())}"
+                                    else -> "${node.mimeType ?: "файл"} · ${formatSize(node.sizeBytes)}"
+                                }
                             } ?: "",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.7f),
@@ -229,6 +243,16 @@ fun AttachmentScreen(
                     }
                 },
                 actions = {
+                    // Кнопка "Редактировать" для заметок
+                    if (activeNode?.type == NodeType.NOTE && onEdit != null) {
+                        IconButton(onClick = { onEdit(activeNode.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Редактировать"
+                            )
+                        }
+                    }
+
                     if (exporting) {
                         Box(
                             modifier = Modifier.size(48.dp),
@@ -287,6 +311,7 @@ fun AttachmentScreen(
                         AttachmentPage(
                             node = pageNode,
                             attachments = attachments,
+                            cacheDir = context.cacheDir,
                             isActive = page == pagerState.currentPage,
                             onZoomChanged = { zoomed ->
                                 if (page == pagerState.currentPage) {
@@ -347,7 +372,7 @@ fun AttachmentScreen(
 
 @Composable
 private fun EdgeArrow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -372,20 +397,44 @@ private fun EdgeArrow(
 private fun AttachmentPage(
     node: NoteNode,
     attachments: AttachmentStore,
+    cacheDir: File,
     isActive: Boolean,
     onZoomChanged: (Boolean) -> Unit
 ) {
+    val kind = remember(node.id) { AttachmentKinds.of(node.mimeType, node.title) }
+
     var preview by remember(node.id) { mutableStateOf<Bitmap?>(null) }
+    var text by remember(node.id) { mutableStateOf<TextPreviewData?>(null) }
     var loading by remember(node.id) { mutableStateOf(true) }
 
     LaunchedEffect(node.id) {
         loading = true
         preview = null
+        text = null
 
-        val attachmentId = node.attachmentId
+        if (kind == AttachmentKind.PDF) {
+            loading = false
+            return@LaunchedEffect
+        }
 
-        if (attachmentId != null && node.mimeType?.startsWith("image/") == true) {
-            preview = decodePreview(attachments, attachmentId)
+        // Для заметок контент уже в поле content, не нужно загружать из хранилища
+        if (node.type == NodeType.NOTE) {
+            text = TextPreviewData(
+                content = node.content,
+                charsetName = "UTF-8",
+                truncated = false
+            )
+        } else {
+            val attachmentId = node.attachmentId
+
+            if (attachmentId != null) {
+                when (kind) {
+                    AttachmentKind.IMAGE -> preview = decodePreview(attachments, attachmentId)
+                    AttachmentKind.TEXT -> text = loadTextPreview(attachments, attachmentId)
+                    AttachmentKind.DOCUMENT -> text = loadDocumentPreview(attachments, attachmentId, node.title)
+                    else -> Unit
+                }
+            }
         }
 
         loading = false
@@ -397,6 +446,17 @@ private fun AttachmentPage(
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
+            kind == AttachmentKind.PDF -> {
+                PdfPreview(
+                    node = node,
+                    attachments = attachments,
+                    cacheDir = cacheDir,
+                    isActive = isActive,
+                    onZoomChanged = onZoomChanged,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             loading -> {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
@@ -409,58 +469,98 @@ private fun AttachmentPage(
                     bitmap = preview!!.asImageBitmap(),
                     isActive = isActive,
                     onZoomChanged = onZoomChanged,
+                    contentKey = node.id,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            text != null -> {
+                TextPreviewView(
+                    data = text!!,
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
             else -> {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Description,
-                        contentDescription = null,
-                        modifier = Modifier.size(56.dp),
-                        tint = Color.White.copy(alpha = 0.85f)
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        text = node.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = "${node.mimeType ?: "неизвестный тип"} · ${formatSize(node.sizeBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f),
-                        textAlign = TextAlign.Center
-                    )
-                }
+                UnsupportedPreview(
+                    node = node,
+                    kind = kind,
+                    modifier = Modifier.align(Alignment.Center)
+                )
             }
         }
     }
 }
 
+@Composable
+private fun UnsupportedPreview(
+    node: NoteNode,
+    kind: AttachmentKind,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = kindIcon(kind),
+            contentDescription = null,
+            modifier = Modifier.size(56.dp),
+            tint = Color.White.copy(alpha = 0.85f)
+        )
+
+        Spacer(Modifier.height(16.dp))
+
+        Text(
+            text = node.title,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        Text(
+            text = "${node.mimeType ?: "неизвестный тип"} · ${formatSize(node.sizeBytes)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        Text(
+            text = "Предпросмотр этого типа пока не поддерживается. " +
+                "Экспортируйте файл, чтобы открыть его в другом приложении.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.5f),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+private fun kindIcon(kind: AttachmentKind): ImageVector = when (kind) {
+    AttachmentKind.IMAGE -> Icons.Default.InsertDriveFile
+    AttachmentKind.TEXT -> Icons.Default.Description
+    AttachmentKind.VIDEO -> Icons.Default.Videocam
+    AttachmentKind.AUDIO -> Icons.Default.MusicNote
+    AttachmentKind.PDF -> Icons.Default.PictureAsPdf
+    AttachmentKind.DOCUMENT -> Icons.Default.Description
+    AttachmentKind.OTHER -> Icons.Default.InsertDriveFile
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ZoomableImage(
+internal fun ZoomableImage(
     bitmap: ImageBitmap,
     isActive: Boolean,
     onZoomChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentKey: Any? = Unit
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var scale by remember(contentKey) { mutableFloatStateOf(1f) }
+    var offset by remember(contentKey) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember(contentKey) { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(isActive) {
         if (!isActive) {

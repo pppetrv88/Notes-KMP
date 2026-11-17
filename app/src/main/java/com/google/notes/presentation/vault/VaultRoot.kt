@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -25,21 +27,23 @@ import com.google.notes.domain.model.NoteNode
 import com.google.notes.presentation.browser.BrowserScreen
 import com.google.notes.presentation.components.ExpandableFabItem
 import com.google.notes.presentation.editor.EditorScreen
+import com.google.notes.presentation.geo.GeoPointPickerScreen
 import com.google.notes.presentation.picker.PickerScreen
+import com.google.notes.presentation.settings.OfflineMapsScreen
+import com.google.notes.presentation.settings.SettingsScreen
 import com.google.notes.presentation.viewer.AttachmentScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private sealed interface VaultRoute {
-
     data class Browser(val folderId: Long) : VaultRoute
-
     data class Editor(val noteId: Long) : VaultRoute
-
     data class Picker(val targetFolderId: Long) : VaultRoute
-
     data class Attachment(val nodeId: Long) : VaultRoute
+    data class GeoPicker(val targetFolderId: Long) : VaultRoute
+    data object Settings : VaultRoute
+    data object OfflineMaps : VaultRoute
 }
 
 @Composable
@@ -49,13 +53,11 @@ fun VaultRoot(onExit: () -> Unit) {
 
     if (current == null) {
         LaunchedEffect(Unit) { onExit() }
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         )
-
         return
     }
 
@@ -101,6 +103,16 @@ private fun VaultNavHost(
                         label = "Фото и файлы",
                         icon = Icons.Default.PhotoLibrary,
                         onClick = { backStack.add(VaultRoute.Picker(current.folderId)) }
+                    ),
+                    ExpandableFabItem(
+                        label = "Геоточка",
+                        icon = Icons.Default.Place,
+                        onClick = { backStack.add(VaultRoute.GeoPicker(current.folderId)) }
+                    ),
+                    ExpandableFabItem(
+                        label = "Настройки",
+                        icon = Icons.Default.Settings,
+                        onClick = { backStack.add(VaultRoute.Settings) }
                     )
                 )
             }
@@ -111,8 +123,7 @@ private fun VaultNavHost(
                 onOpenNote = { noteId ->
                     scope.launch {
                         val node = withContext(Dispatchers.IO) { graph.nodes.getNode(noteId) }
-
-                        if (node?.type == NodeType.FILE) {
+                        if (node?.type == NodeType.GEO_POINT || node?.type == NodeType.FILE) {
                             backStack.add(VaultRoute.Attachment(noteId))
                         } else {
                             backStack.add(VaultRoute.Editor(noteId))
@@ -133,7 +144,6 @@ private fun VaultNavHost(
             val presenter = remember(current.noteId) {
                 graph.editorPresenter(current.noteId, scope)
             }
-
             EditorScreen(
                 presenter = presenter,
                 onBack = { backStack.removeLast() }
@@ -144,16 +154,11 @@ private fun VaultNavHost(
             val presenter = remember(current.targetFolderId) {
                 graph.pickerPresenter(context, current.targetFolderId, scope)
             }
-
             PickerScreen(
                 presenter = presenter,
                 onClose = { backStack.removeLast() },
                 onImported = { imported, failed ->
-                    pendingMessage = if (failed == 0) {
-                        "Добавлено: $imported"
-                    } else {
-                        "Добавлено: $imported, с ошибками: $failed"
-                    }
+                    pendingMessage = if (failed == 0) "Добавлено: $imported" else "Добавлено: $imported, с ошибками: $failed"
                     backStack.removeLast()
                 }
             )
@@ -164,6 +169,42 @@ private fun VaultNavHost(
                 nodeId = current.nodeId,
                 nodes = graph.nodes,
                 attachments = graph.attachments,
+                onBack = { backStack.removeLast() },
+                onEdit = { noteId -> backStack.add(VaultRoute.Editor(noteId)) }
+            )
+        }
+
+        is VaultRoute.GeoPicker -> {
+            GeoPointPickerScreen(
+                onBack = { backStack.removeLast() },
+                onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) },
+                onConfirm = { title, lat, lon, description ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            graph.nodes.createGeoPoint(
+                                parentId = current.targetFolderId,
+                                title = title,
+                                latitude = lat,
+                                longitude = lon,
+                                description = description
+                            )
+                        }
+                        pendingMessage = "Геоточка сохранена"
+                        backStack.removeLast()
+                    }
+                }
+            )
+        }
+
+        is VaultRoute.Settings -> {
+            SettingsScreen(
+                onBack = { backStack.removeLast() },
+                onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) }
+            )
+        }
+
+        is VaultRoute.OfflineMaps -> {
+            OfflineMapsScreen(
                 onBack = { backStack.removeLast() }
             )
         }

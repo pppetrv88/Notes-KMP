@@ -1,6 +1,5 @@
 package com.google.notes.presentation.picker
 
-import com.google.notes.domain.repository.GroupedPickerSource
 import com.google.notes.domain.repository.PickerEntry
 import com.google.notes.domain.repository.PickerSource
 import com.google.notes.domain.usecase.ImportEntries
@@ -15,12 +14,9 @@ enum class PickerTab { PHOTOS, FILES }
 
 enum class PickerView { GRID, LIST }
 
-enum class MediaGrouping { ALL, ALBUMS }
-
 data class PickerUiState(
     val tab: PickerTab = PickerTab.PHOTOS,
     val view: PickerView = PickerView.GRID,
-    val grouping: MediaGrouping = MediaGrouping.ALL,
     val path: List<PickerEntry> = emptyList(),
     val entries: List<PickerEntry> = emptyList(),
     val selected: Set<String> = emptySet(),
@@ -95,24 +91,6 @@ class PickerPresenter(
         reload()
     }
 
-    fun setGrouping(grouping: MediaGrouping) {
-        if (_state.value.grouping == grouping) return
-
-        selectedEntries.clear()
-
-        _state.update {
-            it.copy(
-                grouping = grouping,
-                path = emptyList(),
-                entries = emptyList(),
-                selected = emptySet(),
-                error = null
-            )
-        }
-
-        reload()
-    }
-
     fun toggleView() {
         _state.update {
             it.copy(
@@ -122,21 +100,17 @@ class PickerPresenter(
     }
 
     fun reload() {
-        val snapshot = _state.value
+        val currentPath = _state.value.path
         val currentSource = source
 
         _state.update { it.copy(loading = true, error = null) }
 
         scope.launch {
             try {
-                val entries = when {
-                    snapshot.path.isNotEmpty() -> currentSource.children(snapshot.path.last())
-
-                    snapshot.tab == PickerTab.PHOTOS &&
-                        snapshot.grouping == MediaGrouping.ALBUMS &&
-                        currentSource is GroupedPickerSource -> currentSource.groups()
-
-                    else -> currentSource.roots()
+                val entries = if (currentPath.isEmpty()) {
+                    currentSource.roots()
+                } else {
+                    currentSource.children(currentPath.last())
                 }
 
                 _state.update { it.copy(entries = entries, loading = false) }

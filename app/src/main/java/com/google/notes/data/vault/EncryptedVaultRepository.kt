@@ -46,6 +46,18 @@ internal class EncryptedVaultRepository(
         return id
     }
 
+    override suspend fun createGeoPoint(
+        parentId: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String
+    ): Long {
+        val id = delegate.createGeoPoint(parentId, title, latitude, longitude, description)
+        persist()
+        return id
+    }
+
     override suspend fun updateTitle(id: Long, title: String) {
         delegate.updateTitle(id, title)
         persist()
@@ -53,6 +65,17 @@ internal class EncryptedVaultRepository(
 
     override suspend fun updateNote(id: Long, title: String, content: String) {
         delegate.updateNote(id, title, content)
+        persist()
+    }
+
+    override suspend fun updateGeoPoint(
+        id: Long,
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        description: String
+    ) {
+        delegate.updateGeoPoint(id, title, latitude, longitude, description)
         persist()
     }
 
