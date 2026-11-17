@@ -1,11 +1,11 @@
 package com.google.notes.utils
 
 import android.content.Context
-import com.graphhopper.GraphHopper
 import com.graphhopper.GHRequest
-import com.graphhopper.GHResponse
+import com.graphhopper.GraphHopper
 import com.graphhopper.config.Profile
 import java.io.File
+import java.util.Locale
 
 object OfflineRouter {
     private const val TAG = "OfflineRouter"
@@ -13,170 +13,138 @@ object OfflineRouter {
     private var graphHopper: GraphHopper? = null
     private var currentRegionId: String? = null
 
-    fun getGraphsDir(context: Context): File = MapStorage.getBaseDir()
-
     fun getGraphDir(context: Context, regionId: String): File = MapStorage.getGraphDir(regionId)
 
-    fun isGraphDownloaded(context: Context, regionId: String): Boolean =
-        MapStorage.hasGraph(regionId)
+    fun isGraphDownloaded(context: Context, regionId: String): Boolean = MapStorage.hasGraph(regionId)
+
+    fun loadedRegionId(): String? = currentRegionId
 
     fun loadGraph(context: Context, regionId: String): String? {
-        try {
-            if (graphHopper != null && currentRegionId == regionId) {
-                FileLogger.d(TAG, "Graph already loaded for $regionId")
-                return null
-            }
-
-            unloadGraph()
-
-            val graphDir = getGraphDir(context, regionId)
-            if (!graphDir.exists()) {
-                FileLogger.e(TAG, "Graph dir not found: ${graphDir.absolutePath}")
-                return "Папка графа не найдена"
-            }
-
-            val files = graphDir.listFiles()
-            if (files.isNullOrEmpty()) {
-                FileLogger.e(TAG, "Graph dir is empty")
-                return "Папка графа пуста"
-            }
-
-            FileLogger.i(TAG, "Loading graph from: ${graphDir.absolutePath}")
-            FileLogger.i(TAG, "Files: ${files.map { it.name }.joinToString(", ")}")
-
-            val hopper = GraphHopper()
-            hopper.setGraphHopperLocation(graphDir.absolutePath)
-
-            val carProfile = Profile("car")
-                .setVehicle("car")
-                .setWeighting("fastest")
-                .setTurnCosts(true)
-            val footProfile = Profile("foot")
-                .setVehicle("foot")
-                .setWeighting("shortest")
-                .setTurnCosts(false)
-
-            hopper.setProfiles(listOf(carProfile, footProfile))
-
-            var loadException: Exception? = null
-            val loaded = try {
-                hopper.load()
-            } catch (e: Exception) {
-                loadException = e
-                FileLogger.e(TAG, "load() failed", e)
-                if (e.message?.contains("Profiles do not match") == true ||
-                    e.message?.contains("not found") == true) {
-                    FileLogger.w(TAG, "Deleting incompatible graph")
-                    graphDir.deleteRecursively()
-                    return "Граф несовместим — удалён. Скачайте заново."
-                }
-                false
-            }
-
-            val finalLoaded = if (!loaded) {
-                try {
-                    FileLogger.i(TAG, "Trying importOrLoad()...")
-                    val hopper2 = GraphHopper()
-                    hopper2.setGraphHopperLocation(graphDir.absolutePath)
-                    hopper2.setProfiles(listOf(carProfile, footProfile))
-                    hopper2.importOrLoad()
-                } catch (e: Exception) {
-                    loadException = e
-                    FileLogger.e(TAG, "importOrLoad() also failed", e)
-                    if (e.message?.contains("Profiles do not match") == true ||
-                        e.message?.contains("not found") == true) {
-                        graphDir.deleteRecursively()
-                        return "Граф несовместим — удалён. Скачайте заново."
-                    }
-                    false
-                }
-            } else true
-
-            if (finalLoaded != true) {
-                val errorMsg = loadException?.message ?: "Неизвестная ошибка"
-                FileLogger.e(TAG, "❌ Graph load failed: $errorMsg")
-                return "Ошибка: $errorMsg"
-            }
-
-            graphHopper = hopper
-            currentRegionId = regionId
-            FileLogger.i(TAG, "✅ Graph loaded for $regionId")
+        if (graphHopper != null && currentRegionId == regionId) {
+            FileLogger.d(TAG, "graph already loaded: $regionId")
             return null
-        } catch (e: NoClassDefFoundError) {
-            FileLogger.e(TAG, "❌ NoClassDefFoundError", e)
-            return "Отсутствует библиотека: ${e.message}"
-        } catch (e: Exception) {
-            FileLogger.e(TAG, "❌ Failed to load graph", e)
-            return "Ошибка: ${e.message}"
         }
+
+        unloadGraph()
+
+        val graphDir = MapStorage.getGraphDir(regionId)
+        val files = graphDir.listFiles()
+
+        if (!graphDir.exists() || files.isNullOrEmpty()) {
+            FileLogger.e(TAG, "graph dir empty: ${graphDir.absolutePath}")
+            return "Папка графа пуста"
+        }
+
+        FileLogger.i(TAG, "loading graph $regionId, files=${files.size}")
+
+        val profiles = listOf(
+            Profile("car").setVehicle("car").setWeighting("fastest").setTurnCosts(true),
+            Profile("foot").setVehicle("foot").setWeighting("shortest").setTurnCosts(false)
+        )
+
+        val hopper = GraphHopper()
+
+        val error = runCatching {
+            hopper.setGraphHopperLocation(graphDir.absolutePath)
+            hopper.setProfiles(profiles)
+            hopper.importOrLoad()
+        }.exceptionOrNull()
+
+        if (error != null) {
+            FileLogger.e(TAG, "❌ graph load failed: ${error.message}", error)
+            runCatching { hopper.close() }
+
+            val message = error.message.orEmpty()
+            if (message.contains("Profiles do not match", true) ||
+                message.contains("Cannot find", true)
+            ) {
+                graphDir.deleteRecursively()
+                return "Граф несовместим — удалён. Скачайте заново."
+            }
+
+            return "Ошибка графа: ${error.message}"
+        }
+
+        graphHopper = hopper
+        currentRegionId = regionId
+
+        val available = runCatching { hopper.profiles.map { it.name } }.getOrDefault(emptyList())
+        FileLogger.i(TAG, "✅ graph loaded: $regionId, profiles=$available")
+
+        return null
     }
 
     fun unloadGraph() {
-        try {
-            graphHopper?.close()
-        } catch (e: Exception) {
-            FileLogger.e(TAG, "Error closing graph", e)
-        }
+        runCatching { graphHopper?.close() }
+            .onFailure { FileLogger.e(TAG, "close failed", it) }
+
         graphHopper = null
         currentRegionId = null
     }
 
     fun getRoute(
-        fromLat: Double, fromLon: Double,
-        toLat: Double, toLon: Double,
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
         vehicle: String
     ): List<Pair<Double, Double>>? {
-        val hopper = graphHopper ?: run {
-            FileLogger.e(TAG, "getRoute called but graphHopper is null")
-            return null
-        }
+        val hopper = graphHopper ?: return null
+        val profile = pickProfile(hopper, vehicle)
 
-        val available = try {
-            hopper.profiles.map { it.name }
-        } catch (e: Exception) {
-            emptyList()
-        }
-        val actualVehicle = if (vehicle in available) vehicle else "car"
-
-        return try {
+        return runCatching {
             val request = GHRequest(fromLat, fromLon, toLat, toLon)
-                .setProfile(actualVehicle)
-                .setLocale(java.util.Locale.US)
-            val response: GHResponse = hopper.route(request)
+                .setProfile(profile)
+                .setLocale(Locale.US)
+
+            val response = hopper.route(request)
+
             if (response.hasErrors()) {
-                FileLogger.e(TAG, "Route errors: ${response.errors.map { it.message }}")
+                FileLogger.w(TAG, "route errors: ${response.errors.map { it.message }}")
                 return null
             }
+
             val path = response.best
-            val points = mutableListOf<Pair<Double, Double>>()
+            val points = ArrayList<Pair<Double, Double>>(path.points.size())
+
             for (i in 0 until path.points.size()) {
                 points.add(Pair(path.points[i].lat, path.points[i].lon))
             }
-            FileLogger.i(TAG, "✅ Route[$actualVehicle]: ${points.size} pts, ${path.distance.toInt()}m")
+
+            FileLogger.i(TAG, "✅ route[$profile]: ${points.size} pts, ${path.distance.toInt()} m")
             points
-        } catch (e: Exception) {
-            FileLogger.e(TAG, "❌ Route failed for '$vehicle'", e)
-            null
-        }
+        }.onFailure {
+            FileLogger.e(TAG, "route failed", it)
+        }.getOrNull()
     }
 
     fun getRouteDistance(
-        fromLat: Double, fromLon: Double,
-        toLat: Double, toLon: Double,
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
         vehicle: String
     ): Double? {
         val hopper = graphHopper ?: return null
-        return try {
-            val actualVehicle = if (hopper.profiles.any { it.name == vehicle }) vehicle else "car"
+        val profile = pickProfile(hopper, vehicle)
+
+        return runCatching {
             val request = GHRequest(fromLat, fromLon, toLat, toLon)
-                .setProfile(actualVehicle)
-                .setLocale(java.util.Locale.US)
+                .setProfile(profile)
+                .setLocale(Locale.US)
+
             val response = hopper.route(request)
-            if (response.hasErrors()) return null
-            response.best.distance
-        } catch (e: Exception) {
-            FileLogger.e(TAG, "Distance calc failed", e)
-            null
+            if (response.hasErrors()) null else response.best.distance
+        }.getOrNull()
+    }
+
+    private fun pickProfile(hopper: GraphHopper, vehicle: String): String {
+        val available = runCatching { hopper.profiles.map { it.name } }.getOrDefault(emptyList())
+        return when {
+            vehicle in available -> vehicle
+            "car" in available -> "car"
+            available.isNotEmpty() -> available.first()
+            else -> "car"
         }
     }
 }
