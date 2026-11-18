@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Videocam
@@ -118,7 +119,6 @@ import com.google.notes.domain.model.SearchHit
 import com.google.notes.domain.model.TextSegment
 import com.google.notes.presentation.components.ExpandableFab
 import com.google.notes.presentation.components.ExpandableFabItem
-import androidx.compose.material.icons.filled.Place
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -445,11 +445,10 @@ fun BrowserScreen(
                                             canMoveUp = index > 0,
                                             canMoveDown = index < displayNodes.lastIndex,
                                             onClick = {
-                                                when (node.type) {
-                                                    NodeType.FOLDER -> onOpenFolder(node.id)
-                                                    NodeType.NOTE -> onOpenNote(node.id)
-                                                    NodeType.FILE -> onOpenNote(node.id)
-                                                    NodeType.GEO_POINT -> {}
+                                                if (node.type == NodeType.FOLDER) {
+                                                    onOpenFolder(node.id)
+                                                } else {
+                                                    onOpenNote(node.id)
                                                 }
                                             },
                                             onMoveUp = { presenter.moveUp(node.id) },
@@ -652,11 +651,10 @@ private fun SearchResults(
                     SearchResultCard(
                         hit = hit,
                         onClick = {
-                            when (hit.node.type) {
-                                NodeType.FOLDER -> onOpenFolder(hit.node.id)
-                                NodeType.NOTE -> onOpenNote(hit.node.id)
-                                NodeType.FILE -> onOpenNote(hit.node.id)
-                                NodeType.GEO_POINT -> {}
+                            if (hit.node.type == NodeType.FOLDER) {
+                                onOpenFolder(hit.node.id)
+                            } else {
+                                onOpenNote(hit.node.id)
                             }
                         }
                     )
@@ -820,9 +818,9 @@ private fun highlighted(
 
 private fun nodeIcon(node: NoteNode): ImageVector = when {
     node.type == NodeType.FOLDER -> Icons.Default.Folder
+    node.type == NodeType.GEO_POINT -> Icons.Default.Place
     node.type == NodeType.FILE && node.mimeType?.startsWith("image/") == true -> Icons.Default.Image
     node.type == NodeType.FILE && node.mimeType?.startsWith("video/") == true -> Icons.Default.Videocam
-    node.type == NodeType.GEO_POINT -> Icons.Default.Place
     else -> Icons.Default.Description
 }
 
@@ -830,9 +828,11 @@ private fun nodeKindLabel(node: NoteNode): String = when (node.type) {
     NodeType.FOLDER -> "Папка"
     NodeType.NOTE -> "Заметка"
     NodeType.FILE -> node.mimeType ?: "Файл"
-    NodeType.GEO_POINT -> node.latitude?.let { lat -> 
-        node.longitude?.let { lon -> "%.4f, %.4f".format(lat, lon) } 
-    } ?: "Геоточка"
+    NodeType.GEO_POINT -> {
+        val lat = node.latitude
+        val lon = node.longitude
+        if (lat != null && lon != null) "%.4f, %.4f".format(lat, lon) else "Геоточка"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
