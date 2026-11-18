@@ -198,7 +198,7 @@ fun GeoPointScreen(
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
+                    PackageManager.PERMISSION_GRANTED
         )
     }
 
@@ -227,7 +227,6 @@ fun GeoPointScreen(
         MapView(context).apply { onCreate(Bundle()) }
     }
 
-    /** Вписывает маршрут + пользователя + цель в видимую область над панелью. */
     fun fitRoute(animated: Boolean = true) {
         val map = mapRef ?: return
         val t = node
@@ -255,7 +254,7 @@ fun GeoPointScreen(
         val panelPx = with(density) { panelHeight.toPx() } + with(density) { 28.dp.roundToPx() }
 
         val usableW = (viewW - padPx * 2).coerceAtLeast(80).toDouble()
-        val usableH = (viewH - padPx - panelPx).coerceAtLeast(80).toDouble()
+        val usableH = (viewH - padPx - panelPx).coerceAtLeast(80f).toDouble()
 
         val latSpan = (maxLat - minLat).coerceAtLeast(1e-5)
         val lonSpan = (maxLon - minLon).coerceAtLeast(1e-5)
@@ -265,7 +264,6 @@ fun GeoPointScreen(
         val zoomLat = log2(usableH * 360.0 * cosLat / (256.0 * latSpan))
         val zoom = min(zoomLon, zoomLat).coerceIn(9.0, 17.0)
 
-        // сдвигаем центр вниз по широте, чтобы маршрут оказался выше панели
         val metersPerPx = 156543.03 * cosLat / 2.0.pow(zoom)
         val shiftPx = ((panelPx - padPx) / 2.0).coerceAtLeast(0.0)
         val targetLat = centerLat - (shiftPx * metersPerPx / 111_320.0)
@@ -276,7 +274,10 @@ fun GeoPointScreen(
             if (animated) map.animateCamera(update, 700) else map.moveCamera(update)
         }
 
-        FileLogger.d("GeoRoute", "fit: zoom=${"%.2f".format(zoom)}, pts=${pts.size}, span=${latSpan}x${lonSpan}")
+        FileLogger.d(
+            "GeoRoute",
+            "fit: zoom=${"%.2f".format(zoom)}, pts=${pts.size}, span=${"%.5f".format(latSpan)}x${"%.5f".format(lonSpan)}"
+        )
     }
 
     fun setupRouteLayers(style: Style) {
@@ -335,7 +336,8 @@ fun GeoPointScreen(
                 PropertyFactory.lineColor("#1565C0"),
                 PropertyFactory.lineWidth(9f),
                 PropertyFactory.lineCap("round"),
-                PropertyFactory.lineJoin("round")
+                PropertyFactory.lineJoin("round"),
+                PropertyFactory.lineOpacity(1f)
             )
 
             if (topLayerId != null) {
@@ -378,8 +380,7 @@ fun GeoPointScreen(
             )
 
             if (routePoints.isNotEmpty()) {
-                val geoJson = pointsToLineString(simplifyRoute(routePoints))
-                routeSource.setGeoJson(geoJson)
+                routeSource.setGeoJson(pointsToLineString(simplifyRoute(routePoints)))
             }
             if (connectionStartPoints.isNotEmpty()) startSource.setGeoJson(pointsToLineString(connectionStartPoints))
             if (connectionEndPoints.isNotEmpty()) endSource.setGeoJson(pointsToLineString(connectionEndPoints))
@@ -387,6 +388,15 @@ fun GeoPointScreen(
             currentLocation?.let { userSource.setGeoJson(pointGeoJson(it.latitude, it.longitude)) }
 
             FileLogger.i("GeoPoint", "✅ layers ready: ${style.layers.size}")
+            FileLogger.i("GeoPoint", "layer ids: ${style.layers.map { it.id }}")
+            FileLogger.i(
+                "GeoPoint",
+                "sources: route=${style.getSource("route_source") != null} " +
+                        "start=${style.getSource("connection_start_source") != null} " +
+                        "end=${style.getSource("connection_end_source") != null} " +
+                        "user=${style.getSource("user_source") != null} " +
+                        "target=${style.getSource("target_source") != null}"
+            )
         }.onFailure { FileLogger.e("GeoPoint", "setupRouteLayers failed", it) }
     }
 
@@ -484,7 +494,6 @@ fun GeoPointScreen(
         }
     }
 
-    // === Быстрый стартовый фикс ===
     LaunchedEffect(hasLocationPermission) {
         if (!hasLocationPermission) return@LaunchedEffect
 
@@ -525,7 +534,6 @@ fun GeoPointScreen(
         }
     }
 
-    // === Цикл построения маршрута ===
     LaunchedEffect(node, transportMode, routeRegenCounter) {
         val t = node ?: return@LaunchedEffect
         val tLat = t.latitude ?: return@LaunchedEffect
@@ -541,9 +549,18 @@ fun GeoPointScreen(
         FileLogger.i(
             "GeoRoute",
             "target=$tLat,$tLon transport=$transportMode regions=${regions.size} " +
-                "region=${region?.id} graph=${region?.let { OfflineRouter.isGraphDownloaded(context, it.id) }} " +
-                "gps=${currentLocationRef.get() != null}"
+                    "region=${region?.id} graph=${region?.let { OfflineRouter.isGraphDownloaded(context, it.id) }} " +
+                    "gps=${currentLocationRef.get() != null}"
         )
+
+        if (region == null) {
+            regions.forEach {
+                FileLogger.d(
+                    "GeoRoute",
+                    "region ${it.id}: lat ${it.latSouth}..${it.latNorth}, lon ${it.lonWest}..${it.lonEast}"
+                )
+            }
+        }
 
         if (region != null && OfflineRouter.isGraphDownloaded(context, region.id)) {
             val error = withContext(Dispatchers.IO) { OfflineRouter.loadGraph(context, region.id) }
@@ -636,15 +653,20 @@ fun GeoPointScreen(
                         routeDistance = distance
                         routeDuration = duration
                     } else {
-                        routePoints = emptyList()
+                        val directLine = listOf(Pair(cur.latitude, cur.longitude), Pair(tLat, tLon))
+                        routePoints = directLine
                         connectionStartPoints = emptyList()
-                        connectionEndPoints = listOf(Pair(cur.latitude, cur.longitude), Pair(tLat, tLon))
+                        connectionEndPoints = emptyList()
 
                         val direct = distanceBetween(cur.latitude, cur.longitude, tLat, tLon)
                         routeMode = "direct"
                         routeDistance = direct
                         routeDuration = if (transportMode == "car") direct / (50.0 / 3.6) else direct / (5.0 / 3.6)
-                        FileLogger.w("GeoRoute", "fallback direct: ${direct.toInt()} m")
+
+                        FileLogger.w(
+                            "GeoRoute",
+                            "fallback direct: ${direct.toInt()} m, offline=$isOfflineRouting region=${region?.id}"
+                        )
                     }
 
                     isLoadingRoute = false
@@ -661,41 +683,49 @@ fun GeoPointScreen(
         }
     }
 
-    // === Отрисовка маршрута ===
     LaunchedEffect(routePoints, routeMode, transportMode, routeVersion, styleReady) {
         if (!styleReady) return@LaunchedEffect
         val map = mapRef ?: return@LaunchedEffect
         val style = map.style ?: return@LaunchedEffect
 
-        runCatching {
-            if (style.getSource("route_source") == null) {
-                setupRouteLayers(style)
-                return@LaunchedEffect
-            }
+        val source = style.getSourceAs<GeoJsonSource>("route_source")
+        val layer = style.getLayer("route_layer")
 
+        if (source == null || layer == null) {
+            FileLogger.e(
+                "GeoRoute",
+                "❌ source=${source != null} layer=${layer != null} — пересоздаю слои"
+            )
+            setupRouteLayers(style)
+            return@LaunchedEffect
+        }
+
+        runCatching {
             val color = when {
                 routeMode == "direct" -> "#7E57C2"
                 transportMode == "car" -> "#E65100"
                 else -> "#1565C0"
             }
 
-            val source = style.getSourceAs<GeoJsonSource>("route_source")
             if (routePoints.isNotEmpty()) {
                 val simplified = simplifyRoute(routePoints)
-                source?.setGeoJson(pointsToLineString(simplified))
-                FileLogger.i("GeoRoute", "applied ${routePoints.size} → ${simplified.size} pts")
+                source.setGeoJson(pointsToLineString(simplified))
+                FileLogger.i(
+                    "GeoRoute",
+                    "✅ geometry set: ${routePoints.size} → ${simplified.size} pts, mode=$routeMode, color=$color"
+                )
             } else {
-                source?.setGeoJson(emptyLineString())
+                source.setGeoJson(emptyLineString())
+                FileLogger.w("GeoRoute", "routePoints empty — линия очищена")
             }
 
             routeStartRef.set(routePoints.firstOrNull())
 
-            (style.getLayer("route_layer") as? LineLayer)?.setProperties(PropertyFactory.lineColor(color))
+            (layer as? LineLayer)?.setProperties(PropertyFactory.lineColor(color))
             map.triggerRepaint()
         }.onFailure { FileLogger.e("GeoRoute", "draw failed", it) }
     }
 
-    // === Автоподгонка камеры под маршрут (один раз на маршрут) ===
     LaunchedEffect(routePoints, styleReady, routeRegenCounter, transportMode) {
         if (!styleReady || hasFitRoute) return@LaunchedEffect
         if (routePoints.isEmpty() && currentLocationRef.get() == null) return@LaunchedEffect
@@ -1020,6 +1050,11 @@ fun GeoPointScreen(
                                             color = scheme.onSurfaceVariant
                                         )
                                     }
+                                    Text(
+                                        "линия: ${routePoints.size} точек · режим ${routeMode.ifEmpty { "—" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant
+                                    )
                                 }
                             }
 

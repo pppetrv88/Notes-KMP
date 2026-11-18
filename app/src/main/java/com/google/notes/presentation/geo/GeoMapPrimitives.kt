@@ -38,11 +38,7 @@ internal fun resolveGeoStyle(
         val url = OfflineMapManager.getTileSource(context, region.id)
         if (url.isNotBlank()) {
             val meta = OfflineMapManager.readMetadata(context, region.id)
-            return GeoStyle(
-                Style.Builder().fromJson(MapStyleUtils.buildOfflineStyle(url, meta)),
-                true,
-                region.id
-            )
+            return GeoStyle(Style.Builder().fromJson(MapStyleUtils.buildOfflineStyle(url, meta)), true, region.id)
         }
     }
 
@@ -109,8 +105,9 @@ internal fun formatKmMeters(totalM: Long): String {
     return if (m == 0L) "$km км" else "$km км $m м"
 }
 
-internal fun createUserArrowBitmap(color: Int, sizePx: Int = 150): Bitmap {
-    val size = sizePx.coerceAtLeast(48)
+const val icon_size = 80
+
+internal fun createUserArrowBitmap(color: Int, size: Int = icon_size): Bitmap {
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
@@ -126,17 +123,17 @@ internal fun createUserArrowBitmap(color: Int, sizePx: Int = 150): Bitmap {
     }
 
     val outlinePath = Path().apply {
-        moveTo(size * 0.5f, size * -0.04f)
-        lineTo(size * 0.88f, size * 0.96f)
-        lineTo(size * 0.5f, size * 0.72f)
-        lineTo(size * 0.12f, size * 0.96f)
+        moveTo(size / 2f, -4f)
+        lineTo(size * 0.85f, size * 0.95f)
+        lineTo(size / 2f, size * 0.7f)
+        lineTo(size * 0.15f, size * 0.95f)
         close()
     }
     val fillPath = Path().apply {
-        moveTo(size * 0.5f, size * 0.04f)
-        lineTo(size * 0.80f, size * 0.90f)
-        lineTo(size * 0.5f, size * 0.66f)
-        lineTo(size * 0.20f, size * 0.90f)
+        moveTo(size / 2f, 2f)
+        lineTo(size * 0.8f, size * 0.9f)
+        lineTo(size / 2f, size * 0.65f)
+        lineTo(size * 0.2f, size * 0.9f)
         close()
     }
 
@@ -145,8 +142,7 @@ internal fun createUserArrowBitmap(color: Int, sizePx: Int = 150): Bitmap {
     return bitmap
 }
 
-internal fun createTargetPinBitmap(sizePx: Int = 190): Bitmap {
-    val size = sizePx.coerceAtLeast(64)
+internal fun createTargetPinBitmap(size: Int = icon_size): Bitmap {
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
@@ -161,35 +157,23 @@ internal fun createTargetPinBitmap(sizePx: Int = 190): Bitmap {
         isAntiAlias = true
     }
 
-    val cx = size * 0.5f
-    val cy = size * 0.33f
-    val radius = size * 0.25f
+    canvas.drawCircle(size / 2f, size / 3f, size / 4f + 4f, outlinePaint)
+    canvas.drawCircle(size / 2f, size / 3f, size / 4f, fillPaint)
 
-    canvas.drawCircle(cx, cy, radius + size * 0.05f, outlinePaint)
-
-    val tail = Path().apply {
-        moveTo(cx - size * 0.22f, cy + size * 0.14f)
-        lineTo(cx, size * 0.97f)
-        lineTo(cx + size * 0.22f, cy + size * 0.14f)
+    val path = Path().apply {
+        moveTo(size / 2f - size / 5f, size / 3f + size / 6f)
+        lineTo(size / 2f, size.toFloat() - 4f)
+        lineTo(size / 2f + size / 5f, size / 3f + size / 6f)
         close()
     }
-    canvas.drawPath(tail, outlinePaint)
-    canvas.drawCircle(cx, cy, radius, fillPaint)
-
-    val innerTail = Path().apply {
-        moveTo(cx - size * 0.17f, cy + size * 0.16f)
-        lineTo(cx, size * 0.93f)
-        lineTo(cx + size * 0.17f, cy + size * 0.16f)
-        close()
-    }
-    canvas.drawPath(innerTail, fillPaint)
+    canvas.drawPath(path, fillPaint)
 
     val dotPaint = Paint().apply {
         color = Color.WHITE
         style = Paint.Style.FILL
         isAntiAlias = true
     }
-    canvas.drawCircle(cx, cy, size * 0.10f, dotPaint)
+    canvas.drawCircle(size / 2f, size / 3f, size / 10f, dotPaint)
 
     return bitmap
 }
