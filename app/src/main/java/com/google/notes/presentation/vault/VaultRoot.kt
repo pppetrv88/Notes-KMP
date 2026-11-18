@@ -28,25 +28,32 @@ import com.google.notes.presentation.browser.BrowserScreen
 import com.google.notes.presentation.components.ExpandableFabItem
 import com.google.notes.presentation.editor.EditorScreen
 import com.google.notes.presentation.geo.GeoPointPickerScreen
+import com.google.notes.presentation.geo.GeoPointScreen
 import com.google.notes.presentation.picker.PickerScreen
 import com.google.notes.presentation.settings.OfflineMapsScreen
 import com.google.notes.presentation.settings.SettingsScreen
 import com.google.notes.presentation.viewer.AttachmentScreen
-import com.google.notes.presentation.geo.GeoPointScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private sealed interface VaultRoute {
+
     data class Browser(val folderId: Long) : VaultRoute
+
     data class Editor(val noteId: Long) : VaultRoute
+
     data class Picker(val targetFolderId: Long) : VaultRoute
+
     data class Attachment(val nodeId: Long) : VaultRoute
+
     data class GeoPicker(val targetFolderId: Long) : VaultRoute
-    data object Settings : VaultRoute
-    data object OfflineMaps : VaultRoute
 
     data class GeoPoint(val nodeId: Long) : VaultRoute
+
+    data object Settings : VaultRoute
+
+    data object OfflineMaps : VaultRoute
 }
 
 @Composable
@@ -56,11 +63,13 @@ fun VaultRoot(onExit: () -> Unit) {
 
     if (current == null) {
         LaunchedEffect(Unit) { onExit() }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         )
+
         return
     }
 
@@ -148,6 +157,7 @@ private fun VaultNavHost(
             val presenter = remember(current.noteId) {
                 graph.editorPresenter(current.noteId, scope)
             }
+
             EditorScreen(
                 presenter = presenter,
                 onBack = { backStack.removeLast() }
@@ -158,11 +168,16 @@ private fun VaultNavHost(
             val presenter = remember(current.targetFolderId) {
                 graph.pickerPresenter(context, current.targetFolderId, scope)
             }
+
             PickerScreen(
                 presenter = presenter,
                 onClose = { backStack.removeLast() },
                 onImported = { imported, failed ->
-                    pendingMessage = if (failed == 0) "Добавлено: $imported" else "Добавлено: $imported, с ошибками: $failed"
+                    pendingMessage = if (failed == 0) {
+                        "Добавлено: $imported"
+                    } else {
+                        "Добавлено: $imported, с ошибками: $failed"
+                    }
                     backStack.removeLast()
                 }
             )

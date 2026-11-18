@@ -27,44 +27,61 @@ object OfflineRouter {
 
         unloadGraph()
 
-        val graphDir = MapStorage.getGraphDir(regionId)
-        val files = graphDir.listFiles()
+        val external = MapStorage.getGraphDir(regionId)
+        val externalFiles = external.walkTopDown().filter { it.isFile }.toList()
 
-        if (!graphDir.exists() || files.isNullOrEmpty()) {
-            FileLogger.e(TAG, "graph dir empty: ${graphDir.absolutePath}")
+        if (!external.exists() || externalFiles.isEmpty()) {
+            FileLogger.e(TAG, "graph dir empty: ${external.absolutePath}")
             return "Папка графа пуста"
         }
 
-        FileLogger.i(TAG, "loading graph $regionId, files=${files.size}")
+        FileLogger.i(TAG, "graph source: ${external.absolutePath}, files=${externalFiles.map { it.name }}")
+
+        // GraphHopper использует mmap, который не работает на FUSE (/sdcard).
+        // Поэтому открываем граф из внутреннего зеркала.
+        val dir = mirrorToInternal(context, regionId, external, externalFiles)
+            ?: return "Не удалось подготовить граф во внутренней памяти"
+
+        FileLogger.i(TAG, "graph load dir: ${dir.absolutePath}")
 
         val profiles = listOf(
             Profile("car").setVehicle("car").setWeighting("fastest").setTurnCosts(true),
             Profile("foot").setVehicle("foot").setWeighting("shortest").setTurnCosts(false)
         )
 
-        val hopper = GraphHopper()
-
-        val error = runCatching {
-            hopper.setGraphHopperLocation(graphDir.absolutePath)
+        var hopper = GraphHopper()
+        var loaded = runCatching {
+            hopper.setGraphHopperLocation(dir.absolutePath)
             hopper.setProfiles(profiles)
-            hopper.importOrLoad()
-        }.exceptionOrNull()
+            hopper.load()
+        }.onFailure {
+            FileLogger.w(TAG, "load() threw: ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrNull() == true
 
-        if (error != null) {
-            FileLogger.e(TAG, "❌ graph load failed: ${error.message}", error)
+        FileLogger.i(TAG, "load() result = $loaded")
+
+        if (!loaded) {
             runCatching { hopper.close() }
 
-            val message = error.message.orEmpty()
-            if (message.contains("Profiles do not match", true) ||
-                message.contains("Cannot find", true)
-            ) {
-                graphDir.deleteRecursively()
-                return "Граф несовместим — удалён. Скачайте заново."
-            }
+            hopper = GraphHopper()
+            loaded = runCatching {
+                hopper.setGraphHopperLocation(dir.absolutePath)
+                hopper.setProfiles(profiles)
+                hopper.importOrLoad()
+                true
+            }.onFailure {
+                FileLogger.e(TAG, "importOrLoad() threw", it)
+            }.getOrDefault(false)
 
-            return "Ошибка графа: ${error.message}"
+            FileLogger.i(TAG, "importOrLoad() result = $loaded")
         }
 
+        if (!loaded) {
+            runCatching { hopper.close() }
+            return "Не удалось открыть граф (см. лог OfflineRouter)"
+        }
+
+        // сохраняем именно тот экземпляр, который успешно открылся
         graphHopper = hopper
         currentRegionId = regionId
 
@@ -89,8 +106,14 @@ object OfflineRouter {
         toLon: Double,
         vehicle: String
     ): List<Pair<Double, Double>>? {
-        val hopper = graphHopper ?: return null
+        val hopper = graphHopper
+        if (hopper == null) {
+            FileLogger.w(TAG, "getRoute: graph not loaded")
+            return null
+        }
+
         val profile = pickProfile(hopper, vehicle)
+        FileLogger.d(TAG, "route request [$profile]: $fromLat,$fromLon → $toLat,$toLon")
 
         return runCatching {
             val request = GHRequest(fromLat, fromLon, toLat, toLon)
@@ -140,6 +163,7 @@ object OfflineRouter {
 
     private fun pickProfile(hopper: GraphHopper, vehicle: String): String {
         val available = runCatching { hopper.profiles.map { it.name } }.getOrDefault(emptyList())
+
         return when {
             vehicle in available -> vehicle
             "car" in available -> "car"
@@ -147,4 +171,40 @@ object OfflineRouter {
             else -> "car"
         }
     }
+
+    private fun mirrorToInternal(
+        context: Context,
+        regionId: String,
+        source: File,
+        sourceFiles: List<File>
+    ): File? = runCatching {
+        val target = File(context.filesDir, "gh/$regionId")
+        val signatureFile = File(context.filesDir, "gh/$regionId.sig")
+        val signature = sourceFiles.sumOf { it.length() + it.lastModified() }.toString()
+
+        if (target.exists() && signatureFile.exists() && signatureFile.readText() == signature) {
+            FileLogger.d(TAG, "mirror up to date: ${target.absolutePath}")
+            return@runCatching target
+        }
+
+        FileLogger.i(TAG, "mirroring graph to internal storage…")
+
+        target.deleteRecursively()
+        target.mkdirs()
+
+        sourceFiles.forEach { file ->
+            val relative = file.relativeTo(source).path
+            val out = File(target, relative)
+            out.parentFile?.mkdirs()
+            file.copyTo(out, overwrite = true)
+        }
+
+        signatureFile.parentFile?.mkdirs()
+        signatureFile.writeText(signature)
+
+        FileLogger.i(TAG, "✅ mirrored ${sourceFiles.size} files, ${sourceFiles.sumOf { it.length() }} bytes")
+        target
+    }.onFailure {
+        FileLogger.e(TAG, "mirror failed", it)
+    }.getOrNull()
 }

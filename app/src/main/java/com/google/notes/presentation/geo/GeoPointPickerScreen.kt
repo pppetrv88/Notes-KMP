@@ -109,17 +109,20 @@ fun GeoPointPickerScreen(
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                    PackageManager.PERMISSION_GRANTED
+                PackageManager.PERMISSION_GRANTED
         )
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { hasLocationPermission = it.values.any { granted -> granted } }
+    ) { result -> hasLocationPermission = result.values.any { it } }
 
     LaunchedEffect(inputMode, selectedLat, selectedLon) {
-        if (inputMode == InputMode.MANUAL && selectedLat != null && selectedLon != null) {
-            manualCoordsText = "%.6f, %.6f".format(selectedLat, selectedLon)
+        val lat = selectedLat
+        val lon = selectedLon
+
+        if (inputMode == InputMode.MANUAL && lat != null && lon != null) {
+            manualCoordsText = "%.6f, %.6f".format(lat, lon)
         }
     }
 
@@ -133,7 +136,10 @@ fun GeoPointPickerScreen(
     fun requestLocation() {
         if (!hasLocationPermission) {
             permissionLauncher.launch(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
             )
             return
         }
@@ -167,10 +173,12 @@ fun GeoPointPickerScreen(
 
     fun pasteFromClipboard() {
         val parsed = CoordinateParser.parseFromClipboard(context)
+
         if (parsed == null) {
             scope.launch { snackbarHostState.showSnackbar("Не удалось распознать координаты") }
             return
         }
+
         select(parsed.latitude, parsed.longitude, moveCamera = true)
         manualCoordsText = "%.6f, %.6f".format(parsed.latitude, parsed.longitude)
         scope.launch { snackbarHostState.showSnackbar("Координаты вставлены") }
@@ -179,9 +187,21 @@ fun GeoPointPickerScreen(
     fun copyCoordinates() {
         val lat = selectedLat ?: return
         val lon = selectedLon ?: return
+
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Координаты", "%.6f, %.6f".format(lat, lon)))
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText("Координаты", "%.6f, %.6f".format(lat, lon))
+        )
+
         scope.launch { snackbarHostState.showSnackbar("Координаты скопированы") }
+    }
+
+    fun confirm() {
+        val lat = selectedLat ?: return
+        val lon = selectedLon ?: return
+        val name = title.trim().ifEmpty { "%.6f, %.6f".format(lat, lon) }
+
+        onConfirm(name, lat, lon, description.trim(), photoAttachmentId)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -199,37 +219,51 @@ fun GeoPointPickerScreen(
                         IconButton(onClick = onOpenOfflineMaps) {
                             Icon(Icons.Default.Map, contentDescription = "Офлайн-карты")
                         }
-                        IconButton(onClick = { copyCoordinates() }, enabled = selectedLat != null) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Копировать")
+                        IconButton(
+                            onClick = { copyCoordinates() },
+                            enabled = selectedLat != null
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Копировать координаты")
                         }
                         IconButton(onClick = { pasteFromClipboard() }) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = "Вставить")
+                            Icon(Icons.Default.ContentPaste, contentDescription = "Вставить координаты")
                         }
                     }
                 )
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = inputMode == InputMode.MAP,
                         onClick = { inputMode = InputMode.MAP },
                         label = { Text("Карта") },
-                        leadingIcon = { Icon(Icons.Default.Map, null, Modifier.size(18.dp)) }
+                        leadingIcon = {
+                            Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                     )
+
                     FilterChip(
                         selected = inputMode == InputMode.MANUAL,
                         onClick = { inputMode = InputMode.MANUAL },
                         label = { Text("Вручную") },
-                        leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(18.dp)) }
+                        leadingIcon = {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                     )
                 }
 
                 if (inputMode == InputMode.MAP) {
-                    Box(Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f)) {
                         GeoMapView(
                             latitude = selectedLat,
                             longitude = selectedLon,
@@ -240,11 +274,16 @@ fun GeoPointPickerScreen(
 
                         FloatingActionButton(
                             onClick = { requestLocation() },
-                            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(16.dp),
                             containerColor = scheme.primaryContainer
                         ) {
                             if (isLocating) {
-                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    strokeWidth = 2.dp
+                                )
                             } else {
                                 Icon(Icons.Default.MyLocation, contentDescription = "Моё местоположение")
                             }
@@ -252,14 +291,22 @@ fun GeoPointPickerScreen(
                     }
                 } else {
                     Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp)
                     ) {
                         OutlinedTextField(
                             value = manualCoordsText,
-                            onValueChange = { manualCoordsText = it; manualError = null },
+                            onValueChange = {
+                                manualCoordsText = it
+                                manualError = null
+                            },
                             label = { Text("Координаты") },
                             placeholder = { Text("55.7558, 37.6173") },
-                            supportingText = { Text("55.7558, 37.6173 · 55,7558, 37,6173 · DMS · ссылка") },
+                            supportingText = {
+                                Text("55.7558, 37.6173 · 55,7558, 37,6173 · DMS · ссылка на карту")
+                            },
                             isError = manualError != null,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -267,19 +314,33 @@ fun GeoPointPickerScreen(
                         )
 
                         if (manualError != null) {
-                            Text(manualError ?: "", color = scheme.error, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = manualError ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.error
+                            )
                         }
 
                         Spacer(Modifier.height(12.dp))
 
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { requestLocation() }, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.MyLocation, null, Modifier.size(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { requestLocation() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("GPS")
                             }
-                            Button(onClick = { pasteFromClipboard() }, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp))
+
+                            Button(
+                                onClick = { pasteFromClipboard() },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Вставить")
                             }
@@ -290,6 +351,7 @@ fun GeoPointPickerScreen(
                         Button(
                             onClick = {
                                 val parsed = CoordinateParser.parse(manualCoordsText)
+
                                 if (parsed == null) {
                                     manualError = "Не удалось распознать координаты"
                                 } else {
@@ -298,7 +360,9 @@ fun GeoPointPickerScreen(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Применить координаты") }
+                        ) {
+                            Text("Применить координаты")
+                        }
                     }
                 }
 
@@ -306,10 +370,14 @@ fun GeoPointPickerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     color = scheme.surface,
+                    tonalElevation = 6.dp,
                     shadowElevation = 6.dp
                 ) {
                     Column(
-                        Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(16.dp)
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp)
                     ) {
                         Text(
                             text = selectedLat?.let { lat ->
@@ -351,17 +419,12 @@ fun GeoPointPickerScreen(
                         Spacer(Modifier.height(14.dp))
 
                         Button(
-                            onClick = {
-                                val lat = selectedLat ?: return@Button
-                                val lon = selectedLon ?: return@Button
-                                val name = title.trim().ifEmpty { "%.6f, %.6f".format(lat, lon) }
-                                onConfirm(name, lat, lon, description.trim(), photoAttachmentId)
-                            },
+                            onClick = { confirm() },
                             enabled = selectedLat != null && selectedLon != null,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Icon(Icons.Default.Check, null)
+                            Icon(Icons.Default.Check, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Сохранить точку")
                         }
@@ -371,7 +434,10 @@ fun GeoPointPickerScreen(
         }
 
         if (showPhotoPicker) {
-            Surface(Modifier.fillMaxSize(), color = scheme.background) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = scheme.background
+            ) {
                 PhotoPickerScreen(
                     nodes = nodes,
                     attachments = attachments,
@@ -398,7 +464,7 @@ internal fun PhotoSection(
 
     if (attachmentId == null) {
         TextButton(onClick = onAdd) {
-            Icon(Icons.Default.AddPhotoAlternate, null)
+            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Добавить фото")
         }
@@ -407,7 +473,10 @@ internal fun PhotoSection(
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(88.dp).clip(RoundedCornerShape(14.dp)).background(scheme.surfaceVariant),
+            modifier = Modifier
+                .size(88.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(scheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             if (thumb != null) {
@@ -418,16 +487,26 @@ internal fun PhotoSection(
                     contentScale = ContentScale.Crop
                 )
             } else {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp
+                )
             }
         }
 
         Spacer(Modifier.width(12.dp))
 
-        Column(Modifier.weight(1f)) {
-            TextButton(onClick = onAdd) { Text("Заменить фото") }
+        Column(modifier = Modifier.weight(1f)) {
+            TextButton(onClick = onAdd) {
+                Text("Заменить фото")
+            }
             TextButton(onClick = onRemove) {
-                Icon(Icons.Default.Delete, null, Modifier.size(18.dp), tint = scheme.error)
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = scheme.error
+                )
                 Spacer(Modifier.width(6.dp))
                 Text("Убрать", color = scheme.error)
             }
