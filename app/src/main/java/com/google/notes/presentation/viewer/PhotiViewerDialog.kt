@@ -1,7 +1,6 @@
 package com.google.notes.presentation.viewer
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.animation.core.animate
@@ -31,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -40,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -108,6 +110,14 @@ fun PhotoViewerDialog(
     var exporting by remember { mutableStateOf(false) }
 
     val currentId = photoIds[pagerState.currentPage.coerceIn(0, photoIds.lastIndex)]
+
+    fun goTo(page: Int) {
+        val target = page.coerceIn(0, photoIds.lastIndex)
+        if (target == pagerState.currentPage) return
+        zoomed = false
+        resetSignal++
+        scope.launch { pagerState.animateScrollToPage(target) }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -189,6 +199,26 @@ fun PhotoViewerDialog(
                 CircleAction(Icons.Default.Close, "Закрыть") { onDismiss() }
             }
 
+            if (photoIds.size > 1) {
+                NavArrow(
+                    icon = Icons.Default.ChevronLeft,
+                    label = "Предыдущее фото",
+                    enabled = pagerState.currentPage > 0,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 10.dp)
+                ) { goTo(pagerState.currentPage - 1) }
+
+                NavArrow(
+                    icon = Icons.Default.ChevronRight,
+                    label = "Следующее фото",
+                    enabled = pagerState.currentPage < photoIds.lastIndex,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
+                ) { goTo(pagerState.currentPage + 1) }
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -216,6 +246,7 @@ fun PhotoViewerDialog(
                     ) {
                         CircleAction(Icons.Default.CenterFocusStrong, "Сбросить зум") {
                             resetSignal++
+                            zoomed = false
                         }
 
                         CircleAction(
@@ -257,6 +288,38 @@ fun PhotoViewerDialog(
 }
 
 @Composable
+private fun NavArrow(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier.size(44.dp),
+        shape = CircleShape,
+        color = Color.White.copy(alpha = if (enabled) 0.14f else 0.05f)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .pointerInput(enabled) {
+                    if (enabled) detectTapGestures(onTap = { onClick() })
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                modifier = Modifier.size(26.dp),
+                tint = if (enabled) Color.White else Color.White.copy(alpha = 0.3f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun ZoomablePhotoPage(
     attachmentId: String,
     attachments: AttachmentStore,
@@ -287,10 +350,12 @@ private fun ZoomablePhotoPage(
         return Offset(candidate.x.coerceIn(-maxX, maxX), candidate.y.coerceIn(-maxY, maxY))
     }
 
-    LaunchedEffectReset(resetSignal) {
-        scale = 1f
-        offset = Offset.Zero
-        onZoomChanged(false)
+    LaunchedEffect(resetSignal) {
+        if (resetSignal > 0) {
+            scale = 1f
+            offset = Offset.Zero
+            onZoomChanged(false)
+        }
     }
 
     Box(
@@ -350,13 +415,6 @@ private fun ZoomablePhotoPage(
                 color = MaterialTheme.colorScheme.primary
             )
         }
-    }
-}
-
-@Composable
-private fun LaunchedEffectReset(signal: Int, block: () -> Unit) {
-    androidx.compose.runtime.LaunchedEffect(signal) {
-        if (signal > 0) block()
     }
 }
 

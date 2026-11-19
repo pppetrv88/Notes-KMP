@@ -188,6 +188,7 @@ fun GeoPointScreen(
     var showPhotoPicker by remember { mutableStateOf(false) }
     var showPhotoViewer by remember { mutableStateOf(false) }
     var viewerIndex by remember { mutableIntStateOf(0) }
+    var previewIndex by remember { mutableIntStateOf(0) }
 
     val currentLocationRef = remember { AtomicReference<Location?>(null) }
     val routeStartRef = remember { AtomicReference<Pair<Double, Double>?>(null) }
@@ -470,7 +471,6 @@ fun GeoPointScreen(
 
                 if (cur == null) {
                     routeNote = "Нет GPS-фикса"
-                    FileLogger.w("Route", "waiting for GPS")
                 } else {
                     isLoadingRoute = true
                     routeNote = null
@@ -992,17 +992,17 @@ fun GeoPointScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = when {
-                                    routeDistance != null -> formatRouteInfo(routeDistance, routeDuration, routeMode)
+                                    routeDistance != null -> formatDistanceTime(routeDistance, routeDuration)
                                     isLoadingRoute -> "Строим маршрут…"
                                     straightDistance != null -> formatDistance(straightDistance.toFloat())
                                     else -> "Определение расстояния…"
                                 },
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1036,30 +1036,25 @@ fun GeoPointScreen(
 
                         Spacer(Modifier.height(10.dp))
 
-                        GeoPhotoStrip(
-                            photoIds = photoIds,
-                            attachments = attachments,
-                            tileSize = 46.dp,
-                            onOpen = { index ->
-                                viewerIndex = index
-                                showPhotoViewer = true
-                            },
-                            onAdd = { showPhotoPicker = true },
-                            onRemove = { id ->
-                                scope.launch {
-                                    persistPhotos(photoIds - id)
-                                    snackbarHostState.showSnackbar("Фото убрано")
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
                         if (isPanelExpanded) {
+                            GeoPhotoPreview(
+                                photoIds = photoIds,
+                                attachments = attachments,
+                                previewHeight = 168.dp,
+                                onIndexChanged = { previewIndex = it },
+                                onOpen = { index ->
+                                    viewerIndex = index
+                                    showPhotoViewer = true
+                                },
+                                onAdd = { showPhotoPicker = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
                             HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
                             Column(
                                 Modifier
-                                    .heightIn(max = 200.dp)
+                                    .heightIn(max = 150.dp)
                                     .verticalScroll(rememberScrollState())
                             ) {
                                 val t = target
@@ -1104,6 +1099,18 @@ fun GeoPointScreen(
                                     )
                                 }
                             }
+                        } else {
+                            GeoPhotoStrip(
+                                photoIds = photoIds,
+                                attachments = attachments,
+                                tileSize = 46.dp,
+                                onOpen = { index ->
+                                    viewerIndex = index
+                                    showPhotoViewer = true
+                                },
+                                onAdd = { showPhotoPicker = true },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
@@ -1149,6 +1156,19 @@ fun GeoPointScreen(
                 }
             )
         }
+    }
+}
+
+private fun formatDistanceTime(distance: Double?, duration: Double?): String {
+    val dist = distance ?: return "—"
+    val total = Math.round(dist).toLong()
+    val distStr = if (total < 1000) "$total м" else formatKmMeters(total)
+    val minutes = duration?.let { (it / 60).toInt() }
+
+    return when {
+        minutes == null -> distStr
+        minutes < 1 -> "$distStr • <1 мин"
+        else -> "$distStr • $minutes мин"
     }
 }
 

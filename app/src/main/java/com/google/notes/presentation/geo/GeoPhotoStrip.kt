@@ -46,9 +46,9 @@ internal fun GeoPhotoStrip(
     attachments: AttachmentStore,
     onOpen: (Int) -> Unit,
     onAdd: () -> Unit,
-    onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
-    tileSize: Dp = 48.dp
+    tileSize: Dp = 48.dp,
+    onRemove: ((String) -> Unit)? = null
 ) {
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
@@ -61,7 +61,7 @@ internal fun GeoPhotoStrip(
                 attachments = attachments,
                 tileSize = tileSize,
                 onClick = { onOpen(index) },
-                onRemove = { onRemove(id) }
+                onRemove = onRemove?.let { remove -> { remove(id) } }
             )
         }
 
@@ -77,7 +77,7 @@ private fun PhotoTile(
     attachments: AttachmentStore,
     tileSize: Dp,
     onClick: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: (() -> Unit)?
 ) {
     val scheme = MaterialTheme.colorScheme
     val thumb: Bitmap? = rememberAttachmentThumbnail(attachmentId, attachments, 160)
@@ -105,22 +105,24 @@ private fun PhotoTile(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(2.dp)
-                .size(18.dp)
-                .clip(CircleShape)
-                .background(scheme.scrim.copy(alpha = 0.65f))
-                .clickable(onClick = onRemove),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Убрать фото",
-                modifier = Modifier.size(11.dp),
-                tint = Color.White
-            )
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(scheme.scrim.copy(alpha = 0.65f))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Убрать фото",
+                    modifier = Modifier.size(11.dp),
+                    tint = Color.White
+                )
+            }
         }
     }
 }
