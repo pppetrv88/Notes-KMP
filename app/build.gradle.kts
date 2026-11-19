@@ -14,6 +14,9 @@ android {
         targetSdk = 34
         versionCode = 32
         versionName = "8.4 (964644232)"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
