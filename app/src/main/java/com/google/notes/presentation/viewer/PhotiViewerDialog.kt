@@ -1,9 +1,12 @@
 package com.google.notes.presentation.viewer
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,16 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -73,64 +78,36 @@ import kotlinx.coroutines.withContext
 private const val MIN_SCALE = 1f
 private const val MAX_SCALE = 8f
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoViewerDialog(
-    attachmentId: String,
+    photoIds: List<String>,
     title: String,
     attachments: AttachmentStore,
     onDismiss: () -> Unit,
-    onReplace: (() -> Unit)? = null,
-    onRemove: (() -> Unit)? = null
+    startIndex: Int = 0,
+    onRemove: ((String) -> Unit)? = null,
+    onAdd: (() -> Unit)? = null
 ) {
+    if (photoIds.isEmpty()) {
+        onDismiss()
+        return
+    }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
 
-    val bitmap = rememberAttachmentImage(attachmentId, attachments, 2560)
+    val pagerState = rememberPagerState(
+        initialPage = startIndex.coerceIn(0, photoIds.lastIndex),
+        pageCount = { photoIds.size }
+    )
 
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
-    var container by remember { mutableStateOf(IntSize.Zero) }
+    var zoomed by remember { mutableStateOf(false) }
+    var resetSignal by remember { mutableIntStateOf(0) }
     var exporting by remember { mutableStateOf(false) }
 
-    fun clampOffset(candidate: Offset, targetScale: Float): Offset {
-        val bmp = bitmap ?: return Offset.Zero
-        if (container.width == 0 || container.height == 0) return Offset.Zero
-
-        val fit = min(
-            container.width.toFloat() / bmp.width,
-            container.height.toFloat() / bmp.height
-        )
-        val shownW = bmp.width * fit * targetScale
-        val shownH = bmp.height * fit * targetScale
-
-        val maxX = ((shownW - container.width) / 2f).coerceAtLeast(0f)
-        val maxY = ((shownH - container.height) / 2f).coerceAtLeast(0f)
-
-        return Offset(candidate.x.coerceIn(-maxX, maxX), candidate.y.coerceIn(-maxY, maxY))
-    }
-
-    fun zoomTo(target: Float, anchor: Offset? = null) {
-        val startScale = scale
-        val startOffset = offset
-        val center = Offset(container.width / 2f, container.height / 2f)
-        val pivot = (anchor ?: center) - center
-
-        scope.launch {
-            animate(
-                initialValue = startScale,
-                targetValue = target.coerceIn(MIN_SCALE, MAX_SCALE),
-                animationSpec = tween(220)
-            ) { value, _ ->
-                val factor = value / startScale
-                scale = value
-                offset = clampOffset(
-                    pivot * (1f - factor) + startOffset * factor,
-                    value
-                )
-            }
-        }
-    }
+    val currentId = photoIds[pagerState.currentPage.coerceIn(0, photoIds.lastIndex)]
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -144,66 +121,19 @@ fun PhotoViewerDialog(
                 .fillMaxSize()
                 .background(Color(0xF20B0D10))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { container = it }
-                    .pointerInput(bitmap) {
-                        detectTapGestures(
-                            onDoubleTap = { position ->
-                                zoomTo(if (scale > 1.05f) MIN_SCALE else 3f, position)
-                            }
-                        )
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !zoomed,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                ZoomablePhotoPage(
+                    attachmentId = photoIds[page],
+                    attachments = attachments,
+                    resetSignal = resetSignal,
+                    onZoomChanged = { isZoomed ->
+                        if (page == pagerState.currentPage) zoomed = isZoomed
                     }
-                    .pointerInput(bitmap, container) {
-                        detectTransformGestures { centroid, pan, gestureZoom, _ ->
-                            val newScale = (scale * gestureZoom).coerceIn(MIN_SCALE, MAX_SCALE)
-                            val factor = newScale / scale
-                            val center = Offset(container.width / 2f, container.height / 2f)
-                            val pivot = centroid - center
-
-                            scale = newScale
-                            offset = clampOffset(
-                                pivot * (1f - factor) + offset * factor + pan,
-                                newScale
-                            )
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    bitmap != null -> {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationX = offset.x
-                                    translationY = offset.y
-                                }
-                        )
-                    }
-
-                    else -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                strokeWidth = 2.dp,
-                                color = scheme.primary
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                "Расшифровка фото…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.7f)
-                            )
-                        }
-                    }
-                }
+                )
             }
 
             Box(
@@ -211,11 +141,7 @@ fun PhotoViewerDialog(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .height(96.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xCC0B0D10), Color.Transparent)
-                        )
-                    )
+                    .background(Brush.verticalGradient(listOf(Color(0xCC0B0D10), Color.Transparent)))
             )
 
             Row(
@@ -235,48 +161,40 @@ fun PhotoViewerDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (bitmap != null) {
-                            "${bitmap.width} × ${bitmap.height} · ${(scale * 100).toInt()}%"
-                        } else "загрузка",
+                        text = "${pagerState.currentPage + 1} / ${photoIds.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.primary
                     )
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .pointerInput(Unit) {
-                                detectTapGestures(onTap = { onDismiss() })
-                            },
-                        contentAlignment = Alignment.Center
+                if (photoIds.size > 1) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(end = 10.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Закрыть",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        photoIds.indices.forEach { index ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (index == pagerState.currentPage) scheme.primary
+                                        else Color.White.copy(alpha = 0.35f)
+                                    )
+                            )
+                        }
                     }
                 }
+
+                CircleAction(Icons.Default.Close, "Закрыть") { onDismiss() }
             }
 
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(150.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xE60B0D10))
-                        )
-                    )
+                    .height(140.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE60B0D10))))
             )
 
             Column(
@@ -287,62 +205,27 @@ fun PhotoViewerDialog(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (scale <= 1.05f) {
-                    Text(
-                        "Двойное касание — приблизить · два пальца — зум и перенос",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.55f)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = Color.White.copy(alpha = 0.10f)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        ViewerAction(
-                            icon = Icons.Default.Remove,
-                            label = "Отдалить",
-                            enabled = scale > MIN_SCALE + 0.01f
-                        ) { zoomTo(scale / 1.6f) }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = scheme.primary.copy(alpha = 0.22f)
-                        ) {
-                            Text(
-                                text = "${(scale * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                            )
+                        CircleAction(Icons.Default.CenterFocusStrong, "Сбросить зум") {
+                            resetSignal++
                         }
 
-                        ViewerAction(
-                            icon = Icons.Default.Add,
-                            label = "Приблизить",
-                            enabled = scale < MAX_SCALE - 0.01f
-                        ) { zoomTo(scale * 1.6f) }
-
-                        ViewerAction(
-                            icon = Icons.Default.CenterFocusStrong,
-                            label = "Сбросить",
-                            enabled = scale > MIN_SCALE + 0.01f || offset != Offset.Zero
-                        ) { zoomTo(MIN_SCALE) }
-
-                        ViewerAction(
+                        CircleAction(
                             icon = Icons.Default.Download,
-                            label = if (exporting) "Сохранение…" else "Сохранить",
-                            enabled = bitmap != null && !exporting
+                            label = if (exporting) "Сохранение" else "Сохранить",
+                            enabled = !exporting
                         ) {
                             exporting = true
                             scope.launch {
-                                val result = exportAttachment(context, attachments, attachmentId, title)
+                                val result = exportAttachment(context, attachments, currentId, title)
                                 exporting = false
                                 Toast.makeText(
                                     context,
@@ -352,16 +235,19 @@ fun PhotoViewerDialog(
                             }
                         }
 
-                        if (onReplace != null) {
-                            ViewerAction(Icons.Default.Edit, "Заменить") { onReplace() }
+                        if (onAdd != null) {
+                            CircleAction(Icons.Default.AddPhotoAlternate, "Добавить фото") { onAdd() }
                         }
 
                         if (onRemove != null) {
-                            ViewerAction(
+                            CircleAction(
                                 icon = Icons.Default.Delete,
-                                label = "Убрать",
+                                label = "Убрать фото",
                                 tint = scheme.error
-                            ) { onRemove() }
+                            ) {
+                                zoomed = false
+                                onRemove(currentId)
+                            }
                         }
                     }
                 }
@@ -371,8 +257,112 @@ fun PhotoViewerDialog(
 }
 
 @Composable
-private fun ViewerAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun ZoomablePhotoPage(
+    attachmentId: String,
+    attachments: AttachmentStore,
+    resetSignal: Int,
+    onZoomChanged: (Boolean) -> Unit
+) {
+    val bitmap = rememberAttachmentImage(attachmentId, attachments, 2560)
+
+    var scale by remember(attachmentId) { mutableFloatStateOf(1f) }
+    var offset by remember(attachmentId) { mutableStateOf(Offset.Zero) }
+    var container by remember(attachmentId) { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+
+    fun clamp(candidate: Offset, targetScale: Float): Offset {
+        val bmp = bitmap ?: return Offset.Zero
+        if (container.width == 0 || container.height == 0) return Offset.Zero
+
+        val fit = min(
+            container.width.toFloat() / bmp.width,
+            container.height.toFloat() / bmp.height
+        )
+        val shownW = bmp.width * fit * targetScale
+        val shownH = bmp.height * fit * targetScale
+
+        val maxX = ((shownW - container.width) / 2f).coerceAtLeast(0f)
+        val maxY = ((shownH - container.height) / 2f).coerceAtLeast(0f)
+
+        return Offset(candidate.x.coerceIn(-maxX, maxX), candidate.y.coerceIn(-maxY, maxY))
+    }
+
+    LaunchedEffectReset(resetSignal) {
+        scale = 1f
+        offset = Offset.Zero
+        onZoomChanged(false)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { container = it }
+            .pointerInput(bitmap) {
+                detectTapGestures(onDoubleTap = { position ->
+                    val startScale = scale
+                    val startOffset = offset
+                    val target = if (startScale > 1.05f) MIN_SCALE else 3f
+                    val center = Offset(container.width / 2f, container.height / 2f)
+                    val pivot = position - center
+
+                    scope.launch {
+                        animate(startScale, target, animationSpec = tween(220)) { value, _ ->
+                            val factor = value / startScale
+                            scale = value
+                            offset = clamp(pivot * (1f - factor) + startOffset * factor, value)
+                            onZoomChanged(value > 1.01f)
+                        }
+                    }
+                })
+            }
+            .pointerInput(bitmap, container) {
+                detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                    val newScale = (scale * gestureZoom).coerceIn(MIN_SCALE, MAX_SCALE)
+                    val factor = newScale / scale
+                    val center = Offset(container.width / 2f, container.height / 2f)
+                    val pivot = centroid - center
+
+                    scale = newScale
+                    offset = clamp(pivot * (1f - factor) + offset * factor + pan, newScale)
+                    onZoomChanged(newScale > 1.01f)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Фото геоточки",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+            )
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun LaunchedEffectReset(signal: Int, block: () -> Unit) {
+    androidx.compose.runtime.LaunchedEffect(signal) {
+        if (signal > 0) block()
+    }
+}
+
+@Composable
+private fun CircleAction(
+    icon: ImageVector,
     label: String,
     enabled: Boolean = true,
     tint: Color = Color.White,
@@ -380,7 +370,7 @@ private fun ViewerAction(
 ) {
     Surface(
         shape = CircleShape,
-        color = if (enabled) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+        color = if (enabled) Color.White.copy(alpha = 0.10f) else Color.Transparent,
         modifier = Modifier.size(42.dp)
     ) {
         Box(
@@ -395,7 +385,7 @@ private fun ViewerAction(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (enabled) tint else tint.copy(alpha = 0.28f),
+                tint = if (enabled) tint else tint.copy(alpha = 0.3f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -403,7 +393,7 @@ private fun ViewerAction(
 }
 
 private suspend fun exportAttachment(
-    context: android.content.Context,
+    context: Context,
     attachments: AttachmentStore,
     attachmentId: String,
     baseName: String
