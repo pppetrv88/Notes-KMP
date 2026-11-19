@@ -3,7 +3,11 @@ package com.google.notes.presentation.picker
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -29,12 +34,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -43,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,15 +58,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import com.google.notes.data.picker.MediaPickerSource
+import com.google.notes.domain.model.GeoPhotos
 import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.AttachmentStore
@@ -78,7 +86,9 @@ fun PhotoPickerScreen(
     nodes: NodesRepository,
     attachments: AttachmentStore,
     onBack: () -> Unit,
-    onPicked: (String) -> Unit
+    onPicked: (List<String>) -> Unit,
+    maxSelection: Int = GeoPhotos.MAX,
+    excludeIds: List<String> = emptyList()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -87,9 +97,10 @@ fun PhotoPickerScreen(
     var tab by remember { mutableStateOf(PhotoSourceTab.DEVICE) }
     var devicePhotos by remember { mutableStateOf<List<PickerEntry>>(emptyList()) }
     var vaultPhotos by remember { mutableStateOf<List<NoteNode>>(emptyList()) }
-    var selectedKey by remember { mutableStateOf<String?>(null) }
+    var selectedKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var attaching by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
 
     var hasMediaPermission by remember { mutableStateOf(mediaGranted(context)) }
@@ -103,7 +114,6 @@ fun PhotoPickerScreen(
     LaunchedEffect(tab, hasMediaPermission) {
         loading = true
         error = null
-        selectedKey = null
 
         runCatching {
             when (tab) {
@@ -114,6 +124,7 @@ fun PhotoPickerScreen(
                         }
                     }
                 }
+
                 PhotoSourceTab.VAULT -> {
                     vaultPhotos = withContext(Dispatchers.IO) {
                         nodes.observeAll().first().filter {
@@ -129,29 +140,56 @@ fun PhotoPickerScreen(
         loading = false
     }
 
+    fun toggle(key: String) {
+        selectedKeys = when {
+            key in selectedKeys -> selectedKeys - key
+            selectedKeys.size >= maxSelection -> {
+                error = "Можно выбрать не больше $maxSelection"
+                selectedKeys
+            }
+            else -> selectedKeys + key
+        }
+        if (key in selectedKeys) error = null
+    }
+
     fun attach() {
-        val key = selectedKey ?: return
+        if (selectedKeys.isEmpty()) return
         attaching = true
+        progress = 0
+        error = null
 
         scope.launch {
             val result = runCatching {
+                val picked = mutableListOf<String>()
+
                 when (tab) {
                     PhotoSourceTab.DEVICE -> {
-                        val entry = devicePhotos.first { it.key == key }
-                        withContext(Dispatchers.IO) {
-                            mediaSource.open(entry).use { attachments.put(it) }
+                        selectedKeys.forEach { key ->
+                            val entry = devicePhotos.first { it.key == key }
+                            val id = withContext(Dispatchers.IO) {
+                                mediaSource.open(entry).use { attachments.put(it) }
+                            }
+                            picked.add(id)
+                            progress++
                         }
                     }
+
                     PhotoSourceTab.VAULT -> {
-                        vaultPhotos.first { it.attachmentId == key }.attachmentId!!
+                        selectedKeys.forEach { key ->
+                            picked.add(key)
+                            progress++
+                        }
                     }
                 }
+
+                picked
             }
 
             attaching = false
 
-            result.onSuccess { onPicked(it) }
-                .onFailure { error = "Не удалось прикрепить фото" }
+            result
+                .onSuccess { onPicked(it) }
+                .onFailure { error = "Не удалось прикрепить фото: ${it.message}" }
         }
     }
 
@@ -159,7 +197,23 @@ fun PhotoPickerScreen(
         containerColor = scheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Фото для геоточки") },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Фото", modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = scheme.primaryContainer
+                        ) {
+                            Text(
+                                "${selectedKeys.size} / $maxSelection",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
@@ -170,22 +224,39 @@ fun PhotoPickerScreen(
         bottomBar = {
             Surface(color = scheme.surface, shadowElevation = 8.dp) {
                 Column(Modifier.navigationBarsPadding().padding(16.dp)) {
+                    if (attaching) {
+                        LinearProgressIndicator(
+                            progress = {
+                                if (selectedKeys.isEmpty()) 0f
+                                else progress.toFloat() / selectedKeys.size
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+
                     if (error != null) {
-                        Text(error ?: "", color = scheme.error, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            error ?: "",
+                            color = scheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
 
                     Button(
                         onClick = { attach() },
-                        enabled = selectedKey != null && !attaching,
+                        enabled = selectedKeys.isNotEmpty() && !attaching,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         if (attaching) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.size(8.dp))
+                            Spacer(Modifier.width(8.dp))
                         }
-                        Text(if (tab == PhotoSourceTab.DEVICE) "Импортировать и прикрепить" else "Прикрепить")
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (selectedKeys.isEmpty()) "Выберите фото" else "Прикрепить ${selectedKeys.size}")
                     }
                 }
             }
@@ -198,12 +269,12 @@ fun PhotoPickerScreen(
             ) {
                 FilterChip(
                     selected = tab == PhotoSourceTab.DEVICE,
-                    onClick = { tab = PhotoSourceTab.DEVICE },
+                    onClick = { tab = PhotoSourceTab.DEVICE; selectedKeys = emptyList() },
                     label = { Text("С устройства") }
                 )
                 FilterChip(
                     selected = tab == PhotoSourceTab.VAULT,
-                    onClick = { tab = PhotoSourceTab.VAULT },
+                    onClick = { tab = PhotoSourceTab.VAULT; selectedKeys = emptyList() },
                     label = { Text("Из хранилища") }
                 )
             }
@@ -235,7 +306,11 @@ fun PhotoPickerScreen(
 
                     tab == PhotoSourceTab.DEVICE -> {
                         if (devicePhotos.isEmpty()) {
-                            Text("Фото не найдены", Modifier.align(Alignment.Center), color = scheme.onSurfaceVariant)
+                            Text(
+                                "Фото не найдены",
+                                Modifier.align(Alignment.Center),
+                                color = scheme.onSurfaceVariant
+                            )
                         } else {
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(104.dp),
@@ -246,11 +321,14 @@ fun PhotoPickerScreen(
                             ) {
                                 items(devicePhotos, key = { it.key }) { entry ->
                                     val thumb = rememberThumbnail(entry.previewKey, 128)
-                                    PhotoTile(
+                                    val order = selectedKeys.indexOf(entry.key)
+
+                                    PhotoGridTile(
                                         bitmap = thumb,
                                         label = entry.name,
-                                        selected = selectedKey == entry.key,
-                                        onClick = { selectedKey = if (selectedKey == entry.key) null else entry.key }
+                                        order = order,
+                                        locked = false,
+                                        onClick = { toggle(entry.key) }
                                     )
                                 }
                             }
@@ -273,15 +351,17 @@ fun PhotoPickerScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 items(vaultPhotos, key = { it.id }) { node ->
+                                    val id = node.attachmentId.orEmpty()
                                     val thumb = rememberAttachmentThumbnail(node.attachmentId, attachments, 128)
-                                    PhotoTile(
+                                    val order = selectedKeys.indexOf(id)
+                                    val locked = id in excludeIds
+
+                                    PhotoGridTile(
                                         bitmap = thumb,
                                         label = node.title,
-                                        selected = selectedKey == node.attachmentId,
-                                        onClick = {
-                                            val id = node.attachmentId ?: return@PhotoTile
-                                            selectedKey = if (selectedKey == id) null else id
-                                        }
+                                        order = order,
+                                        locked = locked,
+                                        onClick = { if (!locked && id.isNotEmpty()) toggle(id) }
                                     )
                                 }
                             }
@@ -294,13 +374,15 @@ fun PhotoPickerScreen(
 }
 
 @Composable
-private fun PhotoTile(
-    bitmap: android.graphics.Bitmap?,
+private fun PhotoGridTile(
+    bitmap: Bitmap?,
     label: String,
-    selected: Boolean,
+    order: Int,
+    locked: Boolean,
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val selected = order >= 0
 
     Box(
         Modifier
@@ -312,10 +394,10 @@ private fun PhotoTile(
                 color = if (selected) scheme.primary else scheme.surfaceVariant,
                 shape = RoundedCornerShape(18.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = !locked, onClick = onClick)
     ) {
         if (bitmap != null) {
-            androidx.compose.foundation.Image(
+            Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = label,
                 modifier = Modifier.fillMaxSize(),
@@ -327,15 +409,31 @@ private fun PhotoTile(
             }
         }
 
+        if (locked) {
+            Box(
+                Modifier.fillMaxSize().background(scheme.scrim.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Lock,
+                    contentDescription = "Уже добавлено",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
         Box(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
                 .background(scheme.scrim.copy(alpha = 0.45f))
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = androidx.compose.ui.graphics.Color.White,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -343,15 +441,18 @@ private fun PhotoTile(
 
         if (selected) {
             Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp)
-                    .clip(CircleShape).background(scheme.primary),
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = scheme.onPrimary
+                Text(
+                    "${order + 1}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onPrimary
                 )
             }
         }

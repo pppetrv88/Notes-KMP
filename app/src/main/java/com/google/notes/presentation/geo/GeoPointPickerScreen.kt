@@ -7,8 +7,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
@@ -49,7 +45,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,9 +56,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -71,10 +63,12 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.notes.domain.model.GeoPhotos
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.presentation.picker.PhotoPickerScreen
-import com.google.notes.presentation.viewer.rememberAttachmentThumbnail
+import com.google.notes.presentation.viewer.PhotoViewerDialog
+import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -103,13 +97,16 @@ fun GeoPointPickerScreen(
     var manualCoordsText by remember { mutableStateOf("") }
     var manualError by remember { mutableStateOf<String?>(null) }
     var isLocating by remember { mutableStateOf(false) }
-    var photoAttachmentId by remember { mutableStateOf<String?>(null) }
+
+    var photoIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var showPhotoPicker by remember { mutableStateOf(false) }
+    var showPhotoViewer by remember { mutableStateOf(false) }
+    var viewerIndex by remember { mutableIntStateOf(0) }
 
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
+                    PackageManager.PERMISSION_GRANTED
         )
     }
 
@@ -122,7 +119,7 @@ fun GeoPointPickerScreen(
         val lon = selectedLon
 
         if (inputMode == InputMode.MANUAL && lat != null && lon != null) {
-            manualCoordsText = "%.6f, %.6f".format(lat, lon)
+            manualCoordsText = "%.6f, %.6f".format(Locale.US, lat, lon)
         }
     }
 
@@ -180,7 +177,7 @@ fun GeoPointPickerScreen(
         }
 
         select(parsed.latitude, parsed.longitude, moveCamera = true)
-        manualCoordsText = "%.6f, %.6f".format(parsed.latitude, parsed.longitude)
+        manualCoordsText = "%.6f, %.6f".format(Locale.US, parsed.latitude, parsed.longitude)
         scope.launch { snackbarHostState.showSnackbar("Координаты вставлены") }
     }
 
@@ -190,7 +187,7 @@ fun GeoPointPickerScreen(
 
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(
-            ClipData.newPlainText("Координаты", "%.6f, %.6f".format(lat, lon))
+            ClipData.newPlainText("Координаты", "%.6f, %.6f".format(Locale.US, lat, lon))
         )
 
         scope.launch { snackbarHostState.showSnackbar("Координаты скопированы") }
@@ -199,9 +196,9 @@ fun GeoPointPickerScreen(
     fun confirm() {
         val lat = selectedLat ?: return
         val lon = selectedLon ?: return
-        val name = title.trim().ifEmpty { "%.6f, %.6f".format(lat, lon) }
+        val name = title.trim().ifEmpty { "%.6f, %.6f".format(Locale.US, lat, lon) }
 
-        onConfirm(name, lat, lon, description.trim(), photoAttachmentId)
+        onConfirm(name, lat, lon, description.trim(), GeoPhotos.encode(photoIds))
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -304,9 +301,6 @@ fun GeoPointPickerScreen(
                             },
                             label = { Text("Координаты") },
                             placeholder = { Text("55.7558, 37.6173") },
-                            supportingText = {
-                                Text("55.7558, 37.6173 · 55,7558, 37,6173 · DMS · ссылка на карту")
-                            },
                             isError = manualError != null,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -368,32 +362,47 @@ fun GeoPointPickerScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
                     color = scheme.surface,
                     tonalElevation = 6.dp,
                     shadowElevation = 6.dp
                 ) {
                     Column(
                         modifier = Modifier
-                            .heightIn(max = 360.dp)
+                            .heightIn(max = 380.dp)
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp)
                     ) {
-                        Text(
-                            text = selectedLat?.let { lat ->
-                                selectedLon?.let { lon -> "%.6f, %.6f".format(lat, lon) }
-                            } ?: "Точка не выбрана",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (selectedLat == null) scheme.onSurfaceVariant else scheme.primary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.MyLocation,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = if (selectedLat == null) scheme.onSurfaceVariant else scheme.primary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = selectedLat?.let { lat ->
+                                    selectedLon?.let { lon -> "%.6f, %.6f".format(Locale.US, lat, lon) }
+                                } ?: "Точка не выбрана",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (selectedLat == null) scheme.onSurfaceVariant else scheme.primary
+                            )
+                        }
 
                         Spacer(Modifier.height(12.dp))
 
-                        PhotoSection(
-                            attachmentId = photoAttachmentId,
+                        GeoPhotoStrip(
+                            photoIds = photoIds,
                             attachments = attachments,
+                            tileSize = 56.dp,
+                            onOpen = { index ->
+                                viewerIndex = index
+                                showPhotoViewer = true
+                            },
                             onAdd = { showPhotoPicker = true },
-                            onRemove = { photoAttachmentId = null }
+                            onRemove = { id -> photoIds = photoIds - id },
+                            modifier = Modifier.fillMaxWidth()
                         )
 
                         Spacer(Modifier.height(12.dp))
@@ -401,7 +410,7 @@ fun GeoPointPickerScreen(
                         OutlinedTextField(
                             value = title,
                             onValueChange = { title = it },
-                            label = { Text("Название (необязательно)") },
+                            label = { Text("Название") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -411,7 +420,7 @@ fun GeoPointPickerScreen(
                         OutlinedTextField(
                             value = description,
                             onValueChange = { description = it },
-                            label = { Text("Описание (необязательно)") },
+                            label = { Text("Описание") },
                             modifier = Modifier.fillMaxWidth(),
                             maxLines = 3
                         )
@@ -434,82 +443,38 @@ fun GeoPointPickerScreen(
         }
 
         if (showPhotoPicker) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = scheme.background
-            ) {
+            Surface(Modifier.fillMaxSize(), color = scheme.background) {
                 PhotoPickerScreen(
                     nodes = nodes,
                     attachments = attachments,
+                    maxSelection = GeoPhotos.slotsLeft(photoIds),
+                    excludeIds = photoIds,
                     onBack = { showPhotoPicker = false },
-                    onPicked = { id ->
-                        photoAttachmentId = id
+                    onPicked = { picked ->
+                        photoIds = (photoIds + picked).distinct().take(GeoPhotos.MAX)
                         showPhotoPicker = false
+                        scope.launch { snackbarHostState.showSnackbar("Добавлено фото: ${picked.size}") }
                     }
                 )
             }
         }
-    }
-}
 
-@Composable
-internal fun PhotoSection(
-    attachmentId: String?,
-    attachments: AttachmentStore,
-    onAdd: () -> Unit,
-    onRemove: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-    val thumb = rememberAttachmentThumbnail(attachmentId, attachments, 256)
-
-    if (attachmentId == null) {
-        TextButton(onClick = onAdd) {
-            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Добавить фото")
-        }
-        return
-    }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(88.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(scheme.surfaceVariant),
-            contentAlignment = Alignment.Center
-        ) {
-            if (thumb != null) {
-                Image(
-                    bitmap = thumb.asImageBitmap(),
-                    contentDescription = "Фото геоточки",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp
-                )
-            }
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            TextButton(onClick = onAdd) {
-                Text("Заменить фото")
-            }
-            TextButton(onClick = onRemove) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = scheme.error
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("Убрать", color = scheme.error)
-            }
+        if (showPhotoViewer && photoIds.isNotEmpty()) {
+            PhotoViewerDialog(
+                photoIds = photoIds,
+                startIndex = viewerIndex,
+                title = title.ifBlank { "Фото геоточки" },
+                attachments = attachments,
+                onDismiss = { showPhotoViewer = false },
+                onRemove = { id ->
+                    photoIds = photoIds - id
+                    if (photoIds.isEmpty()) showPhotoViewer = false
+                },
+                onAdd = {
+                    showPhotoViewer = false
+                    showPhotoPicker = true
+                }
+            )
         }
     }
 }

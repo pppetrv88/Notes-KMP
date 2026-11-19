@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.RectF
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -17,9 +16,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -51,17 +47,13 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOutMap
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,17 +78,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -113,12 +97,12 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.notes.data.routing.OnlineRouter
+import com.google.notes.domain.model.GeoPhotos
 import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.presentation.picker.PhotoPickerScreen
 import com.google.notes.presentation.viewer.PhotoViewerDialog
-import com.google.notes.presentation.viewer.rememberAttachmentThumbnail
 import com.google.notes.utils.FileLogger
 import com.google.notes.utils.OfflineMapManager
 import com.google.notes.utils.OfflineRouter
@@ -198,6 +182,7 @@ fun GeoPointScreen(
 
     var showPhotoPicker by remember { mutableStateOf(false) }
     var showPhotoViewer by remember { mutableStateOf(false) }
+    var viewerIndex by remember { mutableIntStateOf(0) }
 
     val currentLocationRef = remember { AtomicReference<Location?>(null) }
     val routeStartRef = remember { AtomicReference<Pair<Double, Double>?>(null) }
@@ -214,7 +199,7 @@ fun GeoPointScreen(
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
+                    PackageManager.PERMISSION_GRANTED
         )
     }
 
@@ -222,9 +207,7 @@ fun GeoPointScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { hasLocationPermission = it.values.any { granted -> granted } }
 
-    val photoId = target?.attachmentId
-    val photoThumb = rememberAttachmentThumbnail(photoId, attachments, 512)
-    val barThumb = rememberAttachmentThumbnail(photoId, attachments, 128)
+    val photoIds = GeoPhotos.of(target)
 
     fun updateScaleBar(zoom: Double, latitude: Double) {
         val metersPerPixel = 156543.03 * cos(latitude * PI / 180) / 2.0.pow(zoom)
@@ -298,12 +281,10 @@ fun GeoPointScreen(
                 style.addLayerAbove(connectionEndLayer, topLayerId)
                 style.addLayerAbove(connectionStartLayer, "connection_end_layer")
                 style.addLayerAbove(routeLayer, "connection_start_layer")
-                FileLogger.i("Map", "[$logPrefix] route layers ABOVE '$topLayerId'")
             } else {
                 style.addLayer(connectionEndLayer)
                 style.addLayer(connectionStartLayer)
                 style.addLayer(routeLayer)
-                FileLogger.i("Map", "[$logPrefix] route layers added (no top layer)")
             }
 
             val userSource = GeoJsonSource("user_source")
@@ -397,7 +378,7 @@ fun GeoPointScreen(
         }
     }
 
-    LaunchedEffect(mapRef, target) {
+    LaunchedEffect(mapRef, target?.id) {
         val map = mapRef ?: return@LaunchedEffect
         val t = target ?: return@LaunchedEffect
         if (map.style != null) return@LaunchedEffect
@@ -405,8 +386,6 @@ fun GeoPointScreen(
         val geoStyle = resolveGeoStyle(context, regions, t.latitude, t.longitude)
         isOfflineMode = geoStyle.isOffline
         currentRegionId = geoStyle.regionId
-
-        FileLogger.i("MapDiag", "offline=${geoStyle.isOffline} region=${geoStyle.regionId}")
 
         map.setStyle(geoStyle.builder) { style ->
             setupMapStyle(style, "initial")
@@ -422,7 +401,7 @@ fun GeoPointScreen(
         }
     }
 
-    LaunchedEffect(target, mapRef) {
+    LaunchedEffect(target?.id, mapRef) {
         val t = target ?: return@LaunchedEffect
         val map = mapRef ?: return@LaunchedEffect
         val style = map.style ?: return@LaunchedEffect
@@ -461,12 +440,10 @@ fun GeoPointScreen(
         }
     }
 
-    LaunchedEffect(target, transportMode, routeRegenCounter) {
+    LaunchedEffect(target?.id, transportMode, routeRegenCounter) {
         val t = target ?: return@LaunchedEffect
         val tLat = t.latitude ?: return@LaunchedEffect
         val tLon = t.longitude ?: return@LaunchedEffect
-
-        FileLogger.i("Route", "loop started: ${t.title}, transport=$transportMode")
 
         val region = RegionsProvider.findRegionForPoint(regions, tLat, tLon)
             ?: currentLocationRef.get()?.let {
@@ -475,20 +452,13 @@ fun GeoPointScreen(
 
         if (region != null && OfflineRouter.isGraphDownloaded(context, region.id)) {
             val loadError = withContext(Dispatchers.IO) { OfflineRouter.loadGraph(context, region.id) }
-            if (loadError != null) {
-                isOfflineRouting = false
-                FileLogger.e("Route", "graph load failed: $loadError")
-            } else {
-                isOfflineRouting = true
-                FileLogger.i("Route", "offline routing active")
-            }
+            isOfflineRouting = loadError == null
+            if (loadError != null) FileLogger.e("Route", "graph load failed: $loadError")
         } else {
             isOfflineRouting = false
-            FileLogger.i("Route", "online routing (no graph)")
         }
 
         var graphLoadFailed = false
-        var loggedNoGraph = false
 
         while (true) {
             try {
@@ -503,7 +473,6 @@ fun GeoPointScreen(
                             false
                         } else {
                             isOfflineRouting = true
-                            loggedNoGraph = false
                             true
                         }
                     } else if (isOfflineRouting && !OfflineRouter.isGraphDownloaded(context, region.id)) {
@@ -517,10 +486,6 @@ fun GeoPointScreen(
                     if (isOfflineRouting) {
                         OfflineRouter.unloadGraph()
                         isOfflineRouting = false
-                    }
-                    if (!loggedNoGraph) {
-                        FileLogger.i("Route", "online routing (no graph yet)")
-                        loggedNoGraph = true
                     }
                     false
                 }
@@ -558,15 +523,13 @@ fun GeoPointScreen(
                                     if (currentTransport == "car") d / (50.0 / 3.6) else d / (5.0 / 3.6)
                                 }
                                 mode = "offline"
-                                FileLogger.i("Route", "✅ offline route: ${pts.size} points")
                             }
                         } catch (e: TimeoutException) {
                             future.cancel(true)
-                            FileLogger.e("Route", "⏰ timeout, recreating executor")
                             val old = executorRef.getAndSet(Executors.newSingleThreadExecutor())
                             old.shutdownNow()
                         } catch (e: Exception) {
-                            FileLogger.e("Route", "❌ route failed", e)
+                            FileLogger.e("Route", "route failed", e)
                         }
                     } else {
                         val online = OnlineRouter.route(cur.latitude, cur.longitude, tLat, tLon, currentTransport)
@@ -575,7 +538,6 @@ fun GeoPointScreen(
                             distance = online.distanceMeters
                             duration = online.durationSeconds
                             mode = "online"
-                            FileLogger.i("Route", "✅ online route: ${online.points.size} points")
                         }
                     }
 
@@ -618,7 +580,7 @@ fun GeoPointScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                FileLogger.e("Route", "❌ loop iteration crashed", e)
+                FileLogger.e("Route", "loop iteration crashed", e)
             }
 
             delay(5000)
@@ -643,9 +605,7 @@ fun GeoPointScreen(
 
             val routeSource = style.getSourceAs<GeoJsonSource>("route_source")
             if (routePoints.size >= 2) {
-                val simplified = simplifyRoute(routePoints)
-                routeSource?.setGeoJson(pointsToLineString(simplified))
-                FileLogger.i("Route", "✅ APPLIED [$transportMode/$routeColor]: ${routePoints.size} → ${simplified.size} pts")
+                routeSource?.setGeoJson(pointsToLineString(simplifyRoute(routePoints)))
             } else {
                 routeSource?.setGeoJson(emptyLineString())
             }
@@ -660,43 +620,36 @@ fun GeoPointScreen(
             delay(700)
             runCatching {
                 val box = RectF(0f, 0f, mapView.width.toFloat(), mapView.height.toFloat())
-                val routeFeatures = map.queryRenderedFeatures(box, "route_layer")
-                val userFeatures = map.queryRenderedFeatures(box, "user_layer")
-                val targetFeatures = map.queryRenderedFeatures(box, "target_layer")
-                val cam = map.cameraPosition
-
                 FileLogger.i(
                     "RenderCheck",
-                    "route=${routeFeatures.size} user=${userFeatures.size} target=${targetFeatures.size} " +
-                        "zoom=${"%.2f".format(Locale.US, cam.zoom)}"
+                    "route=${map.queryRenderedFeatures(box, "route_layer").size} " +
+                            "user=${map.queryRenderedFeatures(box, "user_layer").size}"
                 )
             }
         } catch (e: Exception) {
-            FileLogger.e("Route", "❌ main route effect failed", e)
+            FileLogger.e("Route", "main route effect failed", e)
         }
     }
 
     LaunchedEffect(connectionStartPoints, connectionEndPoints) {
         try {
             val style = mapRef?.style ?: return@LaunchedEffect
-            val startSource = style.getSourceAs<GeoJsonSource>("connection_start_source")
-            val endSource = style.getSourceAs<GeoJsonSource>("connection_end_source")
 
-            if (connectionStartPoints.size >= 2) {
-                startSource?.setGeoJson(pointsToLineString(connectionStartPoints))
-            } else {
-                startSource?.setGeoJson(emptyLineString())
-            }
+            style.getSourceAs<GeoJsonSource>("connection_start_source")
+                ?.setGeoJson(
+                    if (connectionStartPoints.size >= 2) pointsToLineString(connectionStartPoints)
+                    else emptyLineString()
+                )
 
-            if (connectionEndPoints.size >= 2) {
-                endSource?.setGeoJson(pointsToLineString(connectionEndPoints))
-            } else {
-                endSource?.setGeoJson(emptyLineString())
-            }
+            style.getSourceAs<GeoJsonSource>("connection_end_source")
+                ?.setGeoJson(
+                    if (connectionEndPoints.size >= 2) pointsToLineString(connectionEndPoints)
+                    else emptyLineString()
+                )
 
             mapRef?.triggerRepaint()
         } catch (e: Exception) {
-            FileLogger.e("Route", "❌ connection effect failed", e)
+            FileLogger.e("Route", "connection effect failed", e)
         }
     }
 
@@ -704,8 +657,7 @@ fun GeoPointScreen(
         currentLocation?.let { loc ->
             currentLocationRef.set(loc)
 
-            val style = mapRef?.style
-            style?.getSourceAs<GeoJsonSource>("user_source")
+            mapRef?.style?.getSourceAs<GeoJsonSource>("user_source")
                 ?.setGeoJson(pointGeoJson(loc.latitude, loc.longitude))
 
             mapRef?.let { map ->
@@ -812,21 +764,12 @@ fun GeoPointScreen(
         }
     }
 
-    fun removePhoto() {
+    suspend fun persistPhotos(ids: List<String>) {
         val current = target ?: return
-        scope.launch {
-            withContext(Dispatchers.IO) { nodes.setAttachment(current.id, null, null, 0L) }
-            target = withContext(Dispatchers.IO) { nodes.getNode(current.id) }
-            showPhotoViewer = false
-            snackbarHostState.showSnackbar("Фото убрано")
+        withContext(Dispatchers.IO) {
+            nodes.setAttachment(current.id, GeoPhotos.encode(ids), "image/jpeg", 0L)
         }
-    }
-
-    val modeLabel = when {
-        routeMode == "direct" -> "по прямой"
-        isOfflineRouting -> "оффлайн"
-        routeMode == "online" -> "онлайн"
-        else -> "поиск маршрута"
+        target = withContext(Dispatchers.IO) { nodes.getNode(current.id) }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -894,7 +837,7 @@ fun GeoPointScreen(
                         containerColor = scheme.tertiaryContainer,
                         contentColor = scheme.onTertiaryContainer
                     ) {
-                        Icon(Icons.Default.ZoomOutMap, contentDescription = "Показать целиком")
+                        Icon(Icons.Default.ZoomOutMap, contentDescription = "Показать маршрут целиком")
                     }
 
                     FloatingActionButton(
@@ -953,220 +896,135 @@ fun GeoPointScreen(
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CompassRose(roseSize = 44.dp, azimuth = deviceAzimuth)
+                            CompassRose(roseSize = 40.dp, azimuth = deviceAzimuth)
 
                             Spacer(Modifier.width(10.dp))
 
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = when {
-                                        routeDistance != null -> formatRouteInfo(routeDistance, routeDuration, routeMode)
-                                        isLoadingRoute -> "Строим маршрут..."
-                                        straightDistance != null -> formatDistance(straightDistance.toFloat())
-                                        else -> "Определение расстояния..."
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (isPanelExpanded) {
-                                        val t = target
-                                        if (t?.latitude != null && t.longitude != null) {
-                                            "%.6f, %.6f".format(Locale.US, t.latitude, t.longitude)
-                                        } else modeLabel
-                                    } else {
-                                        (if (transportMode == "car") "на машине" else "пешком") + " · " + modeLabel
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            IconButton(
-                                onClick = { isPanelExpanded = !isPanelExpanded },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    if (isPanelExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                                    contentDescription = if (isPanelExpanded) "Свернуть" else "Развернуть",
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PhotoBarTile(
-                                bitmap = barThumb,
-                                hasPhoto = photoId != null,
-                                onOpen = { showPhotoViewer = true },
-                                onAdd = { showPhotoPicker = true }
+                            Text(
+                                text = when {
+                                    routeDistance != null -> formatRouteInfo(routeDistance, routeDuration, routeMode)
+                                    isLoadingRoute -> "Строим маршрут…"
+                                    straightDistance != null -> formatDistance(straightDistance.toFloat())
+                                    else -> "Определение…"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
 
-                            Spacer(Modifier.width(10.dp))
-
-                            ModePill(
-                                offlineMap = isOfflineMode,
-                                offlineRouting = isOfflineRouting,
-                                mode = routeMode
+                            StatusIcon(
+                                icon = if (transportMode == "car") Icons.Default.DirectionsCar else Icons.Default.DirectionsWalk,
+                                label = if (transportMode == "car") "На машине" else "Пешком",
+                                container = scheme.primaryContainer,
+                                content = scheme.onPrimaryContainer,
+                                onClick = {
+                                    transportMode = if (transportMode == "car") "foot" else "car"
+                                }
                             )
 
-                            Spacer(Modifier.weight(1f))
+                            StatusIcon(
+                                icon = when {
+                                    routeMode == "direct" -> Icons.Default.LinearScale
+                                    isOfflineMode -> Icons.Default.CloudOff
+                                    else -> Icons.Default.CloudDone
+                                },
+                                label = when {
+                                    routeMode == "direct" -> "По прямой"
+                                    isOfflineMode && isOfflineRouting -> "Оффлайн: карта и роутинг"
+                                    isOfflineMode -> "Оффлайн-карта"
+                                    isOfflineRouting -> "Оффлайн-роутинг"
+                                    else -> "Онлайн"
+                                },
+                                container = if (isOfflineMode) scheme.secondaryContainer else scheme.surfaceVariant,
+                                content = if (isOfflineMode) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                onClick = onOpenOfflineMaps
+                            )
 
-                            IconButton(
-                                onClick = { routeRegenCounter++ },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = "Перестроить маршрут",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            StatusIcon(
+                                icon = Icons.Default.Refresh,
+                                label = "Перестроить маршрут",
+                                container = scheme.surfaceVariant,
+                                content = scheme.onSurfaceVariant,
+                                onClick = { routeRegenCounter++ }
+                            )
+
+                            StatusIcon(
+                                icon = if (isPanelExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                                label = if (isPanelExpanded) "Свернуть" else "Развернуть",
+                                container = Color.Transparent,
+                                content = scheme.onSurfaceVariant,
+                                onClick = { isPanelExpanded = !isPanelExpanded }
+                            )
                         }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        GeoPhotoStrip(
+                            photoIds = photoIds,
+                            attachments = attachments,
+                            tileSize = 46.dp,
+                            onOpen = { index ->
+                                viewerIndex = index
+                                showPhotoViewer = true
+                            },
+                            onAdd = { showPhotoPicker = true },
+                            onRemove = { id ->
+                                scope.launch {
+                                    persistPhotos(photoIds - id)
+                                    snackbarHostState.showSnackbar("Фото убрано")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
                         if (isPanelExpanded) {
-                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                            HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
                             Column(
                                 Modifier
-                                    .heightIn(max = 280.dp)
+                                    .heightIn(max = 220.dp)
                                     .verticalScroll(rememberScrollState())
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "Транспорт:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-
-                                    FilterChip(
-                                        selected = transportMode == "foot",
-                                        onClick = { if (transportMode != "foot") transportMode = "foot" },
-                                        label = { Text("Пешком", style = MaterialTheme.typography.bodySmall) },
-                                        leadingIcon = { Icon(Icons.Default.DirectionsWalk, null, Modifier.size(16.dp)) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer
-                                        )
-                                    )
-
-                                    Spacer(Modifier.width(8.dp))
-
-                                    FilterChip(
-                                        selected = transportMode == "car",
-                                        onClick = { if (transportMode != "car") transportMode = "car" },
-                                        label = { Text("Машина", style = MaterialTheme.typography.bodySmall) },
-                                        leadingIcon = { Icon(Icons.Default.DirectionsCar, null, Modifier.size(16.dp)) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer
-                                        )
-                                    )
-                                }
-
-                                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        if (isOfflineMode) Icons.Default.CloudOff else Icons.Default.CloudDone,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = scheme.primary
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = when {
-                                            isOfflineMode && isOfflineRouting -> "Оффлайн: карта + роутинг"
-                                            isOfflineMode -> "Оффлайн: карта, онлайн-роутинг"
-                                            isOfflineRouting -> "Онлайн-карта, оффлайн-роутинг"
-                                            else -> "Онлайн-режим"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = onOpenOfflineMaps,
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(Icons.Default.Settings, contentDescription = "Карты", modifier = Modifier.size(18.dp))
-                                    }
-                                }
-
-                                val current = target
-                                if (current != null) {
-                                    if (photoId != null && photoThumb != null) {
-                                        Spacer(Modifier.height(8.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(max = 170.dp)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(scheme.surfaceVariant)
-                                                .clickable { showPhotoViewer = true }
-                                        ) {
-                                            Image(
-                                                bitmap = photoThumb.asImageBitmap(),
-                                                contentDescription = "Фото геоточки",
-                                                modifier = Modifier.fillMaxWidth(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            Surface(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .padding(8.dp),
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = scheme.scrim.copy(alpha = 0.55f)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        Icons.Default.ZoomIn,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(14.dp),
-                                                        tint = Color.White
+                                val t = target
+                                if (t?.latitude != null && t.longitude != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                clipboard.setPrimaryClip(
+                                                    ClipData.newPlainText(
+                                                        "Координаты",
+                                                        "%.6f, %.6f".format(Locale.US, t.latitude, t.longitude)
                                                     )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text(
-                                                        "Открыть",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color.White
-                                                    )
-                                                }
+                                                )
+                                                scope.launch { snackbarHostState.showSnackbar("Координаты скопированы") }
                                             }
-                                        }
-                                    }
-
-                                    Spacer(Modifier.height(8.dp))
-
-                                    PhotoSection(
-                                        attachmentId = photoId,
-                                        attachments = attachments,
-                                        onAdd = { showPhotoPicker = true },
-                                        onRemove = { removePhoto() }
-                                    )
-
-                                    if (current.content.isNotBlank()) {
-                                        Spacer(Modifier.height(8.dp))
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.ContentCopy,
+                                            contentDescription = "Копировать координаты",
+                                            modifier = Modifier.size(14.dp),
+                                            tint = scheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
-                                            current.content,
+                                            "%.6f, %.6f".format(Locale.US, t.latitude, t.longitude),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = scheme.onSurfaceVariant
                                         )
                                     }
+                                }
 
+                                if (t != null && t.content.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
                                     Text(
-                                        "линия: ${routePoints.size} · подводка: ${connectionEndPoints.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                        modifier = Modifier.padding(top = 8.dp)
+                                        t.content,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -1181,32 +1039,65 @@ fun GeoPointScreen(
                 PhotoPickerScreen(
                     nodes = nodes,
                     attachments = attachments,
+                    maxSelection = GeoPhotos.slotsLeft(photoIds),
+                    excludeIds = photoIds,
                     onBack = { showPhotoPicker = false },
-                    onPicked = { id ->
+                    onPicked = { picked ->
                         showPhotoPicker = false
                         scope.launch {
-                            withContext(Dispatchers.IO) { nodes.setAttachment(nodeId, id, "image/jpeg", 0L) }
-                            target = withContext(Dispatchers.IO) { nodes.getNode(nodeId) }
-                            snackbarHostState.showSnackbar("Фото прикреплено")
+                            persistPhotos((photoIds + picked).distinct().take(GeoPhotos.MAX))
+                            snackbarHostState.showSnackbar("Добавлено фото: ${picked.size}")
                         }
                     }
                 )
             }
         }
 
-        if (showPhotoViewer && photoId != null) {
+        if (showPhotoViewer && photoIds.isNotEmpty()) {
             PhotoViewerDialog(
-                attachmentId = photoId,
+                photoIds = photoIds,
+                startIndex = viewerIndex,
                 title = target?.title ?: "Фото геоточки",
                 attachments = attachments,
                 onDismiss = { showPhotoViewer = false },
-                onReplace = {
+                onRemove = { id ->
+                    scope.launch {
+                        val updated = photoIds - id
+                        persistPhotos(updated)
+                        if (updated.isEmpty()) showPhotoViewer = false
+                    }
+                },
+                onAdd = {
                     showPhotoViewer = false
                     showPhotoPicker = true
-                },
-                onRemove = { removePhoto() }
+                }
             )
         }
+    }
+}
+
+@Composable
+private fun StatusIcon(
+    icon: ImageVector,
+    label: String,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            modifier = Modifier.size(18.dp),
+            tint = content
+        )
     }
 }
 
@@ -1220,159 +1111,33 @@ private fun CompassRose(roseSize: Dp, azimuth: Float) {
     ) {
         Text(
             "N",
-            Modifier.align(Alignment.TopCenter).padding(top = 2.dp),
+            Modifier.align(Alignment.TopCenter).padding(top = 1.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.error
         )
         Text(
             "S",
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer
         )
         Text(
             "E",
-            Modifier.align(Alignment.CenterEnd).padding(end = 3.dp),
+            Modifier.align(Alignment.CenterEnd).padding(end = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer
         )
         Text(
             "W",
-            Modifier.align(Alignment.CenterStart).padding(start = 3.dp),
+            Modifier.align(Alignment.CenterStart).padding(start = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer
         )
         Icon(
             Icons.Default.Navigation,
             contentDescription = null,
-            modifier = Modifier.size(16.dp).rotate(azimuth),
+            modifier = Modifier.size(14.dp).rotate(azimuth),
             tint = scheme.onPrimaryContainer
         )
     }
-}
-
-@Composable
-private fun PhotoBarTile(
-    bitmap: Bitmap?,
-    hasPhoto: Boolean,
-    onOpen: () -> Unit,
-    onAdd: () -> Unit
-) {
-    val scheme = MaterialTheme.colorScheme
-
-    if (!hasPhoto) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(scheme.surfaceVariant.copy(alpha = 0.5f))
-                .dashedOutline(scheme.outlineVariant, 14.dp)
-                .clickable(onClick = onAdd),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Default.AddPhotoAlternate,
-                contentDescription = "Добавить фото",
-                modifier = Modifier.size(20.dp),
-                tint = scheme.onSurfaceVariant
-            )
-        }
-        return
-    }
-
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(scheme.surfaceVariant)
-            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
-            .clickable(onClick = onOpen),
-        contentAlignment = Alignment.Center
-    ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Фото геоточки, открыть просмотр",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(3.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(scheme.scrim.copy(alpha = 0.6f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.ZoomIn,
-                    contentDescription = null,
-                    modifier = Modifier.size(10.dp),
-                    tint = Color.White
-                )
-            }
-        } else {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        }
-    }
-}
-
-@Composable
-private fun ModePill(offlineMap: Boolean, offlineRouting: Boolean, mode: String) {
-    val scheme = MaterialTheme.colorScheme
-
-    val fullyOffline = offlineMap && offlineRouting
-    val container = when {
-        mode == "direct" -> scheme.tertiaryContainer
-        fullyOffline -> scheme.secondaryContainer
-        else -> scheme.surfaceVariant
-    }
-    val content = when {
-        mode == "direct" -> scheme.onTertiaryContainer
-        fullyOffline -> scheme.onSecondaryContainer
-        else -> scheme.onSurfaceVariant
-    }
-
-    Surface(shape = RoundedCornerShape(12.dp), color = container) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                if (offlineMap) Icons.Default.CloudOff else Icons.Default.CloudDone,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = content
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = when {
-                    mode == "direct" -> "по прямой"
-                    fullyOffline -> "оффлайн"
-                    offlineMap -> "карта оффлайн"
-                    offlineRouting -> "роутинг оффлайн"
-                    else -> "онлайн"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = content
-            )
-        }
-    }
-}
-
-private fun Modifier.dashedOutline(color: Color, radius: Dp): Modifier = drawBehind {
-    val stroke = 1.5.dp.toPx()
-    val inset = stroke / 2f
-
-    drawRoundRect(
-        color = color,
-        topLeft = Offset(inset, inset),
-        size = Size(size.width - stroke, size.height - stroke),
-        cornerRadius = CornerRadius(radius.toPx()),
-        style = Stroke(
-            width = stroke,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)
-        )
-    )
 }
