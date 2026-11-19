@@ -3,12 +3,27 @@ package com.google.notes.utils
 import android.content.Context
 import com.graphhopper.GHRequest
 import com.graphhopper.GraphHopper
+import com.graphhopper.ResponsePath
 import com.graphhopper.config.Profile
 import java.io.File
 import java.util.Locale
 
 object OfflineRouter {
+
     private const val TAG = "OfflineRouter"
+
+    data class OfflineRoute(
+        val points: List<Pair<Double, Double>>,
+        val distanceMeters: Double,
+        val durationSeconds: Double,
+        val alternatives: Int,
+        val flexible: Boolean
+    )
+
+    sealed interface Outcome {
+        data class Ok(val route: OfflineRoute) : Outcome
+        data class Failed(val reason: String) : Outcome
+    }
 
     private var graphHopper: GraphHopper? = null
     private var currentRegionId: String? = null
@@ -20,10 +35,7 @@ object OfflineRouter {
     fun loadedRegionId(): String? = currentRegionId
 
     fun loadGraph(context: Context, regionId: String): String? {
-        if (graphHopper != null && currentRegionId == regionId) {
-            FileLogger.d(TAG, "graph already loaded: $regionId")
-            return null
-        }
+        if (graphHopper != null && currentRegionId == regionId) return null
 
         unloadGraph()
 
@@ -35,12 +47,8 @@ object OfflineRouter {
             return "Папка графа пуста"
         }
 
-        FileLogger.i(TAG, "graph source: ${external.absolutePath}, files=${externalFiles.map { it.name }}")
-
-        // GraphHopper использует mmap, который не работает на FUSE (/sdcard).
-        // Поэтому открываем граф из внутреннего зеркала.
         val dir = mirrorToInternal(context, regionId, external, externalFiles)
-            ?: return "Не удалось подготовить граф во внутренней памяти"
+            ?: return "Не удалось подготовить граф"
 
         FileLogger.i(TAG, "graph load dir: ${dir.absolutePath}")
 
@@ -55,10 +63,8 @@ object OfflineRouter {
             hopper.setProfiles(profiles)
             hopper.load()
         }.onFailure {
-            FileLogger.w(TAG, "load() threw: ${it.javaClass.simpleName}: ${it.message}")
+            FileLogger.w(TAG, "load() threw: ${it.message}")
         }.getOrNull() == true
-
-        FileLogger.i(TAG, "load() result = $loaded")
 
         if (!loaded) {
             runCatching { hopper.close() }
@@ -72,16 +78,13 @@ object OfflineRouter {
             }.onFailure {
                 FileLogger.e(TAG, "importOrLoad() threw", it)
             }.getOrDefault(false)
-
-            FileLogger.i(TAG, "importOrLoad() result = $loaded")
         }
 
         if (!loaded) {
             runCatching { hopper.close() }
-            return "Не удалось открыть граф (см. лог OfflineRouter)"
+            return "Не удалось открыть граф"
         }
 
-        // сохраняем именно тот экземпляр, который успешно открылся
         graphHopper = hopper
         currentRegionId = regionId
 
@@ -93,11 +96,116 @@ object OfflineRouter {
 
     fun unloadGraph() {
         runCatching { graphHopper?.close() }
-            .onFailure { FileLogger.e(TAG, "close failed", it) }
-
         graphHopper = null
         currentRegionId = null
     }
+
+    /**
+     * Строит маршрут, перебирая альтернативы и выбирая самый короткий по дистанции.
+     * Цепочка попыток: альтернативы на CH → альтернативы в гибком режиме → обычный гибкий режим.
+     */
+    fun route(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        vehicle: String
+    ): Outcome {
+        val hopper = graphHopper ?: return Outcome.Failed("Граф не загружен")
+        val profile = pickProfile(hopper, vehicle)
+        val errors = mutableListOf<String>()
+
+        val attempts = listOf(
+            Attempt(alternatives = true, flexible = false),
+            Attempt(alternatives = true, flexible = true),
+            Attempt(alternatives = false, flexible = true)
+        )
+
+        attempts.forEach { attempt ->
+            val paths = requestPaths(hopper, profile, fromLat, fromLon, toLat, toLon, attempt, errors)
+
+            if (!paths.isNullOrEmpty()) {
+                val shortest = paths.minByOrNull { it.distance } ?: return@forEach
+                val points = ArrayList<Pair<Double, Double>>(shortest.points.size())
+
+                for (i in 0 until shortest.points.size()) {
+                    points.add(Pair(shortest.points[i].lat, shortest.points[i].lon))
+                }
+
+                if (points.size < 2) return@forEach
+
+                val duration = if (shortest.time > 0) {
+                    shortest.time / 1000.0
+                } else {
+                    shortest.distance / if (profile == "car") 13.9 else 1.39
+                }
+
+                FileLogger.i(
+                    TAG,
+                    "✅ route[$profile] alt=${paths.size} flex=${attempt.flexible}: " +
+                            "${points.size} pts, ${shortest.distance.toInt()} m, ${(duration / 60).toInt()} min"
+                )
+
+                return Outcome.Ok(
+                    OfflineRoute(
+                        points = points,
+                        distanceMeters = shortest.distance,
+                        durationSeconds = duration,
+                        alternatives = paths.size,
+                        flexible = attempt.flexible
+                    )
+                )
+            }
+        }
+
+        val reason = errors.firstOrNull() ?: "Маршрут не найден"
+        FileLogger.w(TAG, "❌ route[$profile] failed: $reason")
+        return Outcome.Failed(reason)
+    }
+
+    private data class Attempt(val alternatives: Boolean, val flexible: Boolean)
+
+    private fun requestPaths(
+        hopper: GraphHopper,
+        profile: String,
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        attempt: Attempt,
+        errors: MutableList<String>
+    ): List<ResponsePath>? = runCatching {
+        val request = GHRequest(fromLat, fromLon, toLat, toLon)
+            .setProfile(profile)
+            .setLocale(Locale.US)
+
+        if (attempt.alternatives) {
+            request.setAlgorithm("alternative_route")
+            request.hints.putObject("alternative_route.max_paths", 4)
+            request.hints.putObject("alternative_route.max_weight_factor", 3.0)
+            request.hints.putObject("alternative_route.max_share_factor", 0.85)
+        }
+
+        if (attempt.flexible) {
+            request.hints.putObject("ch.disable", true)
+            request.hints.putObject("max_visited_nodes", 400_000)
+        }
+
+        val response = hopper.route(request)
+
+        if (response.hasErrors()) {
+            val message = response.errors.joinToString("; ") { it.message ?: it.javaClass.simpleName }
+            errors.add(message)
+            FileLogger.w(TAG, "attempt alt=${attempt.alternatives} flex=${attempt.flexible}: $message")
+            return null
+        }
+
+        val all = runCatching { response.all }.getOrNull().orEmpty()
+        if (all.isNotEmpty()) all else listOf(response.best)
+    }.onFailure {
+        errors.add(it.message ?: it.javaClass.simpleName)
+        FileLogger.w(TAG, "attempt threw: ${it.message}")
+    }.getOrNull()
 
     fun getRoute(
         fromLat: Double,
@@ -105,41 +213,8 @@ object OfflineRouter {
         toLat: Double,
         toLon: Double,
         vehicle: String
-    ): List<Pair<Double, Double>>? {
-        val hopper = graphHopper
-        if (hopper == null) {
-            FileLogger.w(TAG, "getRoute: graph not loaded")
-            return null
-        }
-
-        val profile = pickProfile(hopper, vehicle)
-        FileLogger.d(TAG, "route request [$profile]: $fromLat,$fromLon → $toLat,$toLon")
-
-        return runCatching {
-            val request = GHRequest(fromLat, fromLon, toLat, toLon)
-                .setProfile(profile)
-                .setLocale(Locale.US)
-
-            val response = hopper.route(request)
-
-            if (response.hasErrors()) {
-                FileLogger.w(TAG, "route errors: ${response.errors.map { it.message }}")
-                return null
-            }
-
-            val path = response.best
-            val points = ArrayList<Pair<Double, Double>>(path.points.size())
-
-            for (i in 0 until path.points.size()) {
-                points.add(Pair(path.points[i].lat, path.points[i].lon))
-            }
-
-            FileLogger.i(TAG, "✅ route[$profile]: ${points.size} pts, ${path.distance.toInt()} m")
-            points
-        }.onFailure {
-            FileLogger.e(TAG, "route failed", it)
-        }.getOrNull()
-    }
+    ): List<Pair<Double, Double>>? =
+        (route(fromLat, fromLon, toLat, toLon, vehicle) as? Outcome.Ok)?.route?.points
 
     fun getRouteDistance(
         fromLat: Double,
@@ -147,25 +222,15 @@ object OfflineRouter {
         toLat: Double,
         toLon: Double,
         vehicle: String
-    ): Double? {
-        val hopper = graphHopper ?: return null
-        val profile = pickProfile(hopper, vehicle)
-
-        return runCatching {
-            val request = GHRequest(fromLat, fromLon, toLat, toLon)
-                .setProfile(profile)
-                .setLocale(Locale.US)
-
-            val response = hopper.route(request)
-            if (response.hasErrors()) null else response.best.distance
-        }.getOrNull()
-    }
+    ): Double? =
+        (route(fromLat, fromLon, toLat, toLon, vehicle) as? Outcome.Ok)?.route?.distanceMeters
 
     private fun pickProfile(hopper: GraphHopper, vehicle: String): String {
         val available = runCatching { hopper.profiles.map { it.name } }.getOrDefault(emptyList())
 
         return when {
             vehicle in available -> vehicle
+            "foot" in available && vehicle == "foot" -> "foot"
             "car" in available -> "car"
             available.isNotEmpty() -> available.first()
             else -> "car"
@@ -183,7 +248,6 @@ object OfflineRouter {
         val signature = sourceFiles.sumOf { it.length() + it.lastModified() }.toString()
 
         if (target.exists() && signatureFile.exists() && signatureFile.readText() == signature) {
-            FileLogger.d(TAG, "mirror up to date: ${target.absolutePath}")
             return@runCatching target
         }
 
@@ -193,8 +257,7 @@ object OfflineRouter {
         target.mkdirs()
 
         sourceFiles.forEach { file ->
-            val relative = file.relativeTo(source).path
-            val out = File(target, relative)
+            val out = File(target, file.relativeTo(source).path)
             out.parentFile?.mkdirs()
             file.copyTo(out, overwrite = true)
         }
@@ -202,7 +265,7 @@ object OfflineRouter {
         signatureFile.parentFile?.mkdirs()
         signatureFile.writeText(signature)
 
-        FileLogger.i(TAG, "✅ mirrored ${sourceFiles.size} files, ${sourceFiles.sumOf { it.length() }} bytes")
+        FileLogger.i(TAG, "✅ mirrored ${sourceFiles.size} files")
         target
     }.onFailure {
         FileLogger.e(TAG, "mirror failed", it)
