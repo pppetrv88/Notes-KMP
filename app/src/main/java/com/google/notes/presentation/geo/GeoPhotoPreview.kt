@@ -3,8 +3,14 @@ package com.google.notes.presentation.geo
 import android.content.Context
 import android.os.Environment
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,20 +37,20 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +93,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -117,7 +124,6 @@ private class PreviewTransform {
     }
 }
 
-/** Удобная перегрузка для одного фото. */
 @Composable
 fun GeoPhotoPreview(
     attachmentId: String,
@@ -165,11 +171,38 @@ fun GeoPhotoPreview(
     val zoomedPages = remember(photos) { mutableStateMapOf<Int, Boolean>() }
     val currentZoomed = zoomedPages[pagerState.currentPage] == true
 
+    val stripState = rememberLazyListState()
     var exporting by remember { mutableStateOf(false) }
+    var hintVisible by remember { mutableStateOf(true) }
+    var deleteArmed by remember { mutableStateOf(false) }
 
     val safePage = pagerState.currentPage.coerceIn(0, photos.lastIndex)
     val current = transforms[safePage]
     val currentId = photos[safePage]
+    val hasStrip = photos.size > 1
+
+    LaunchedEffect(Unit) {
+        delay(2600)
+        hintVisible = false
+    }
+
+    LaunchedEffect(safePage) {
+        deleteArmed = false
+        if (hasStrip) {
+            runCatching { stripState.animateScrollToItem((safePage - 2).coerceAtLeast(0)) }
+        }
+    }
+
+    LaunchedEffect(deleteArmed) {
+        if (deleteArmed) {
+            delay(4000)
+            deleteArmed = false
+        }
+    }
+
+    LaunchedEffect(currentZoomed) {
+        if (currentZoomed) deleteArmed = false
+    }
 
     fun zoomTo(targetScale: Float, anchor: Offset? = null) {
         val transform = current
@@ -182,7 +215,7 @@ fun GeoPhotoPreview(
             animate(
                 initialValue = startScale,
                 targetValue = targetScale.coerceIn(PREVIEW_MIN_SCALE, PREVIEW_MAX_SCALE),
-                animationSpec = tween(220)
+                animationSpec = tween(200)
             ) { value, _ ->
                 val factor = value / startScale
                 transform.scale = value
@@ -209,12 +242,12 @@ fun GeoPhotoPreview(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xF50B0D10))
+                .background(Color(0xF70A0C0F))
         ) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !currentZoomed,
-                pageSpacing = 16.dp,
+                pageSpacing = 12.dp,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 PreviewPage(
@@ -230,8 +263,8 @@ fun GeoPhotoPreview(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(110.dp)
-                    .background(Brush.verticalGradient(listOf(Color(0xE60B0D10), Color.Transparent)))
+                    .height(88.dp)
+                    .background(Brush.verticalGradient(listOf(Color(0xD90A0C0F), Color.Transparent)))
             )
 
             Row(
@@ -239,7 +272,7 @@ fun GeoPhotoPreview(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -251,166 +284,61 @@ fun GeoPhotoPreview(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${safePage + 1} / ${photos.size} · ${(current.scale * 100).toInt()}%",
+                        text = if (hasStrip) {
+                            "${safePage + 1} / ${photos.size} · ${(current.scale * 100).toInt()}%"
+                        } else {
+                            "${(current.scale * 100).toInt()}%"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.primary
                     )
                 }
 
-                PreviewAction(
-                    icon = Icons.Default.Close,
-                    label = "Закрыть",
-                    onClick = onDismiss
-                )
-            }
-
-            if (photos.size > 1 && !currentZoomed) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 8.dp)
+                AnimatedVisibility(
+                    visible = currentZoomed,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(140))
                 ) {
-                    PreviewAction(
-                        icon = Icons.Default.ChevronLeft,
-                        label = "Предыдущее фото",
-                        enabled = safePage > 0,
-                        size = 46,
-                        onClick = { goTo(safePage - 1) }
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 8.dp)
-                ) {
-                    PreviewAction(
-                        icon = Icons.Default.ChevronRight,
-                        label = "Следующее фото",
-                        enabled = safePage < photos.lastIndex,
-                        size = 46,
-                        onClick = { goTo(safePage + 1) }
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF00B0D10))))
-            )
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (photos.size > 1) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.primary.copy(alpha = 0.24f),
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { zoomTo(PREVIEW_MIN_SCALE) }
                     ) {
-                        itemsIndexed(photos) { index, id ->
-                            val thumb = rememberAttachmentThumbnail(id, attachments, 128)
-                            val selected = index == safePage
-
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(
-                                        width = if (selected) 2.dp else 0.dp,
-                                        color = if (selected) scheme.primary else Color.Transparent,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { goTo(index) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (thumb != null) {
-                                    Image(
-                                        bitmap = thumb.asImageBitmap(),
-                                        contentDescription = "Фото ${index + 1}",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color.White.copy(alpha = 0.5f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                }
-
-                if (!currentZoomed) {
-                    Text(
-                        text = if (photos.size > 1) {
-                            "Свайп — следующее фото · двойное касание — зум"
-                        } else {
-                            "Двойное касание — приблизить · два пальца — зум и перенос"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.55f)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = Color.White.copy(alpha = 0.10f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        PreviewAction(
-                            icon = Icons.Default.Remove,
-                            label = "Отдалить",
-                            enabled = current.scale > PREVIEW_MIN_SCALE + 0.01f,
-                            onClick = { zoomTo(current.scale / 1.6f) }
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = scheme.primary.copy(alpha = 0.22f)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                Icons.Default.CenterFocusStrong,
+                                contentDescription = "Сбросить масштаб",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "${(current.scale * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                "Сброс",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
                             )
                         }
+                    }
+                }
 
-                        PreviewAction(
-                            icon = Icons.Default.Add,
-                            label = "Приблизить",
-                            enabled = current.scale < PREVIEW_MAX_SCALE - 0.01f,
-                            onClick = { zoomTo(current.scale * 1.6f) }
-                        )
-
-                        PreviewAction(
-                            icon = Icons.Default.CenterFocusStrong,
-                            label = "Сбросить",
-                            enabled = current.scale > PREVIEW_MIN_SCALE + 0.01f || current.offset != Offset.Zero,
-                            onClick = { zoomTo(PREVIEW_MIN_SCALE) }
-                        )
-
+                AnimatedVisibility(
+                    visible = !currentZoomed,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(140))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         PreviewAction(
                             icon = Icons.Default.Download,
-                            label = if (exporting) "Сохранение…" else "Сохранить",
+                            label = if (exporting) "Сохранение…" else "Сохранить в Downloads",
                             enabled = !exporting,
                             onClick = {
                                 exporting = true
@@ -434,15 +362,249 @@ fun GeoPhotoPreview(
                             )
                         }
 
-                        if (onRemove != null) {
-                            PreviewAction(
-                                icon = Icons.Default.Delete,
-                                label = "Убрать фото",
-                                tint = scheme.error,
-                                onClick = { onRemove(currentId) }
-                            )
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .height(22.dp)
+                                .background(Color.White.copy(alpha = 0.16f))
+                        )
+                    }
+                }
+
+                PreviewAction(
+                    icon = Icons.Default.Close,
+                    label = "Закрыть",
+                    size = 40,
+                    surfaceAlpha = 0.16f,
+                    onClick = onDismiss
+                )
+            }
+
+            AnimatedVisibility(
+                visible = hasStrip && !currentZoomed,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Box(modifier = Modifier.padding(start = 6.dp)) {
+                    PreviewAction(
+                        icon = Icons.Default.ChevronLeft,
+                        label = "Предыдущее фото",
+                        enabled = safePage > 0,
+                        size = 36,
+                        onClick = { goTo(safePage - 1) }
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = hasStrip && !currentZoomed,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Box(modifier = Modifier.padding(end = 6.dp)) {
+                    PreviewAction(
+                        icon = Icons.Default.ChevronRight,
+                        label = "Следующее фото",
+                        enabled = safePage < photos.lastIndex,
+                        size = 36,
+                        onClick = { goTo(safePage + 1) }
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !currentZoomed,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it },
+                exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xE60A0C0F)))
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(top = 22.dp, bottom = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onRemove != null) {
+                                DeleteControl(
+                                    armed = deleteArmed,
+                                    onArm = { deleteArmed = true },
+                                    onCancel = { deleteArmed = false },
+                                    onConfirm = {
+                                        deleteArmed = false
+                                        onRemove(currentId)
+                                    }
+                                )
+                            }
+
+                            Spacer(Modifier.weight(1f))
+
+                            if (hintVisible) {
+                                Text(
+                                    text = if (hasStrip) "свайп — листать · двойное касание — зум"
+                                    else "двойное касание — зум",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.padding(start = 12.dp)
+                                )
+                            }
+                        }
+
+                        if (hasStrip) {
+                            Spacer(Modifier.height(14.dp))
+
+                            LazyRow(
+                                state = stripState,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                itemsIndexed(photos) { index, id ->
+                                    val thumb = rememberAttachmentThumbnail(id, attachments, 112)
+                                    val selected = index == safePage
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (selected) 42.dp else 36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.07f))
+                                            .border(
+                                                width = if (selected) 2.dp else 0.dp,
+                                                color = if (selected) scheme.primary else Color.Transparent,
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable { goTo(index) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (thumb != null) {
+                                            Image(
+                                                bitmap = thumb.asImageBitmap(),
+                                                contentDescription = "Фото ${index + 1}",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Crop
+                                            )
+                                        } else {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.5.dp,
+                                                color = Color.White.copy(alpha = 0.45f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteControl(
+    armed: Boolean,
+    onArm: () -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (armed) scheme.errorContainer.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.07f),
+        modifier = Modifier.animateContentSize(animationSpec = tween(180))
+    ) {
+        if (!armed) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onArm)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Убрать фото",
+                    tint = scheme.error.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Убрать фото",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Убрать фото?",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onErrorContainer
+                )
+
+                Spacer(Modifier.width(14.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = scheme.error,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onConfirm)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            tint = scheme.onError,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Да",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onError
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onCancel)
+                ) {
+                    Text(
+                        "Отмена",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
                 }
             }
         }
@@ -492,8 +654,6 @@ private fun PreviewPage(
 
                         val zoomed = transform.scale > 1.01f
 
-                        // Один палец при 100% — жест отдаём пейджеру (свайп между фото).
-                        // Два пальца или увеличенное фото — обрабатываем сами.
                         if (pressed >= 2 || zoomed) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
@@ -542,15 +702,15 @@ private fun PreviewPage(
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(26.dp),
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "Расшифровка фото…",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.7f)
+                    color = Color.White.copy(alpha = 0.65f)
                 )
             }
         }
@@ -562,13 +722,14 @@ private fun PreviewAction(
     icon: ImageVector,
     label: String,
     enabled: Boolean = true,
-    size: Int = 42,
+    size: Int = 36,
+    surfaceAlpha: Float = 0.10f,
     tint: Color = Color.White,
     onClick: () -> Unit
 ) {
     Surface(
         shape = CircleShape,
-        color = if (enabled) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.04f),
+        color = if (enabled) Color.White.copy(alpha = surfaceAlpha) else Color.White.copy(alpha = 0.03f),
         modifier = Modifier.size(size.dp)
     ) {
         Box(
@@ -581,8 +742,8 @@ private fun PreviewAction(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (enabled) tint else tint.copy(alpha = 0.28f),
-                modifier = Modifier.size((size * 0.48f).dp)
+                tint = if (enabled) tint.copy(alpha = 0.92f) else tint.copy(alpha = 0.25f),
+                modifier = Modifier.size((size * 0.5f).dp)
             )
         }
     }
