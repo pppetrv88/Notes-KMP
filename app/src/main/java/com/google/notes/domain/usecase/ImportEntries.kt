@@ -1,5 +1,6 @@
 package com.google.notes.domain.usecase
 
+import android.net.Uri
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.domain.repository.PickerEntry
@@ -12,7 +13,8 @@ data class ImportProgress(
 
 data class ImportResult(
     val imported: Int,
-    val failed: Int
+    val failed: Int,
+    val importedUris: List<Uri>
 )
 
 class ImportEntries(
@@ -28,6 +30,7 @@ class ImportEntries(
     ): ImportResult {
         var imported = 0
         var failed = 0
+        val importedUris = mutableListOf<Uri>()
 
         suspend fun importInto(entry: PickerEntry, parentId: Long) {
             if (entry.isDirectory) {
@@ -56,6 +59,7 @@ class ImportEntries(
                 )
 
                 imported++
+                entry.uri?.let { importedUris.add(it) }
             } catch (e: Exception) {
                 failed++
             }
@@ -67,6 +71,10 @@ class ImportEntries(
 
         onProgress(ImportProgress(imported + failed, ""))
 
-        return ImportResult(imported = imported, failed = failed)
+        return ImportResult(
+            imported = imported,
+            failed = failed,
+            importedUris = importedUris
+        )
     }
 }

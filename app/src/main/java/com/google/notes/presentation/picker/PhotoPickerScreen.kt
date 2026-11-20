@@ -73,6 +73,10 @@ import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.domain.repository.PickerEntry
 import com.google.notes.presentation.viewer.rememberAttachmentThumbnail
+import com.google.notes.utils.AppPreferences
+import com.google.notes.utils.FileLogger
+import com.google.notes.utils.OriginalFileAction
+import com.google.notes.utils.SecureDelete
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -93,6 +97,8 @@ fun PhotoPickerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+
+    val appPreferences = remember { AppPreferences(context) }
 
     var tab by remember { mutableStateOf(PhotoSourceTab.DEVICE) }
     var devicePhotos by remember { mutableStateOf<List<PickerEntry>>(emptyList()) }
@@ -188,7 +194,31 @@ fun PhotoPickerScreen(
             attaching = false
 
             result
-                .onSuccess { onPicked(it) }
+                .onSuccess {
+                    // После успешного добавления файла в хранилище:
+                    onPicked(it)
+
+                    val selectedUri = it
+                    // Применяем выбранное действие к оригиналу
+                    val action = appPreferences.originalFileAction
+                    when (action) {
+                        OriginalFileAction.DELETE -> {
+                            scope.launch {
+                                SecureDelete.delete(context, selectedUri)
+                                FileLogger.i("PhotoPicker", "Original file deleted: $selectedUri")
+                            }
+                        }
+                        OriginalFileAction.SHRED -> {
+                            scope.launch {
+                                SecureDelete.shred(context, selectedUri)
+                                FileLogger.i("PhotoPicker", "Original file shredded: $selectedUri")
+                            }
+                        }
+                        OriginalFileAction.KEEP -> {
+                            FileLogger.d("PhotoPicker", "Original file kept: $selectedUri")
+                        }
+                    }
+                }
                 .onFailure { error = "Не удалось прикрепить фото: ${it.message}" }
         }
     }
