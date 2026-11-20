@@ -1,114 +1,115 @@
-package com.google.notes.presentation.offline
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.google.notes.utils.FileLogger
+import com.google.notes.utils.MapDownloadManager
 import com.google.notes.utils.MapStorage
 import com.google.notes.utils.OfflineRegion
 
 @Composable
-fun RegionItem(
-    region: OfflineRegion,
-    onDownload: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val hasMap = remember(region.id) { MapStorage.hasMap(region.id) }
-    val hasGraph = remember(region.id) { MapStorage.hasGraph(region.id) }
+fun RegionItem(region: OfflineRegion) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    val statusText = when {
-        hasMap && hasGraph -> "Карта и граф загружены"
-        hasMap -> "Только карта загружена"
-        hasGraph -> "Только граф загружен"
-        else -> null
+    val stateFlow = remember(region.id) { MapDownloadManager.getState(region.id) }
+    val downloadState by stateFlow.collectAsState()
+
+    val hasMap = MapStorage.hasMap(region.id)
+    val hasGraph = MapStorage.hasGraph(region.id)
+    val isComplete = hasMap && hasGraph
+
+    LaunchedEffect(downloadState.status, downloadState.progress) {
+        FileLogger.d("MapUI", "Region ${region.id} state changed: status=${downloadState.status}, progress=${downloadState.progress}")
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                RoundedCornerShape(16.dp)
-            )
-            .padding(16.dp)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (hasMap) Icons.Default.CloudDone else Icons.Default.Cloud,
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = if (hasMap) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = region.title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Карта: ${if (hasMap) "✅" else "❌"} | Граф: ${if (hasGraph) "✅" else "❌"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = region.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${region.approximateSizeMb} МБ · zoom ${region.minZoom}–${region.maxZoom}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        if (statusText != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-
-        if (!hasMap || !hasGraph) {
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = onDownload,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                )
-            ) {
-                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        !hasMap && !hasGraph -> "Скачать всё"
-                        !hasMap -> "Скачать карту"
-                        else -> "Скачать граф"
+                if (isComplete) {
+                    IconButton(onClick = {
+                        MapDownloadManager.pause(region.id)
+                        MapStorage.deleteMap(region.id)
+                        MapStorage.deleteGraph(region.id)
+                        MapDownloadManager.resetState(region.id)
+                    }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
                     }
+                } else {
+                    when (downloadState.status) {
+                        MapDownloadManager.Status.DOWNLOADING -> {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("${(downloadState.progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                                LinearProgressIndicator(
+                                    progress = { downloadState.progress },
+                                    modifier = Modifier.width(60.dp).height(4.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            IconButton(onClick = { MapDownloadManager.pause(region.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Отмена")
+                            }
+                        }
+                        MapDownloadManager.Status.ERROR -> {
+                            Text("Ошибка", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.width(8.dp))
+                            IconButton(onClick = { MapDownloadManager.start(context, region.id) }) {
+                                Icon(Icons.Default.Download, contentDescription = "Повторить")
+                            }
+                        }
+                        else -> {
+                            IconButton(onClick = { MapDownloadManager.start(context, region.id) }) {
+                                Icon(Icons.Default.Download, contentDescription = "Скачать")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (downloadState.status == MapDownloadManager.Status.DOWNLOADING) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = when (downloadState.phase) {
+                        MapDownloadManager.Phase.MAPS -> "Загрузка карты..."
+                        MapDownloadManager.Phase.GRAPH -> "Загрузка графа маршрутов..."
+                        else -> ""
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }

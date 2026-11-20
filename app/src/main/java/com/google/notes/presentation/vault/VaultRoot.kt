@@ -238,7 +238,6 @@ private fun VaultNavHost(
         is VaultRoute.OfflineMaps -> {
             OfflineMapsScreen(
                 onBack = { backStack.removeLast() },
-                onDownload = { }
             )
         }
     }
