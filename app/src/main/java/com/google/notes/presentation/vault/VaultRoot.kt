@@ -29,8 +29,8 @@ import com.google.notes.presentation.components.ExpandableFabItem
 import com.google.notes.presentation.editor.EditorScreen
 import com.google.notes.presentation.geo.GeoPointPickerScreen
 import com.google.notes.presentation.geo.GeoPointScreen
+import com.google.notes.presentation.offline.OfflineMapsScreen
 import com.google.notes.presentation.picker.PickerScreen
-import com.google.notes.presentation.settings.OfflineMapsScreen
 import com.google.notes.presentation.settings.SettingsScreen
 import com.google.notes.presentation.viewer.AttachmentScreen
 import kotlinx.coroutines.Dispatchers
@@ -237,7 +237,8 @@ private fun VaultNavHost(
 
         is VaultRoute.OfflineMaps -> {
             OfflineMapsScreen(
-                onBack = { backStack.removeLast() }
+                onBack = { backStack.removeLast() },
+                onDownload = { }
             )
         }
     }

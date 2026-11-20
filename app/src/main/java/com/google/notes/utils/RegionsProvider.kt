@@ -11,12 +11,14 @@ data class OfflineRegion(
     val id: String,
     val name: String,
     val title: String,
+    val displayName: String,
     val latNorth: Double,
     val lonEast: Double,
     val latSouth: Double,
     val lonWest: Double,
     val minZoom: Int,
-    val maxZoom: Int
+    val maxZoom: Int,
+    val approximateSizeMb: Int
 )
 
 object RegionsProvider {
@@ -69,12 +71,14 @@ object RegionsProvider {
                 id = name,
                 name = name,
                 title = title,
+                displayName = title,
                 latNorth = bbox[3],
                 lonEast = bbox[2],
                 latSouth = bbox[1],
                 lonWest = bbox[0],
                 minZoom = 0,
-                maxZoom = maxzoom
+                maxZoom = maxzoom,
+                approximateSizeMb = 0
             )
         }
     }
