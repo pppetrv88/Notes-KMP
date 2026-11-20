@@ -1,8 +1,13 @@
 package com.google.notes.presentation.picker
 
+import android.content.Context
 import com.google.notes.domain.repository.PickerEntry
 import com.google.notes.domain.repository.PickerSource
 import com.google.notes.domain.usecase.ImportEntries
+import com.google.notes.utils.AppPreferences
+import com.google.notes.utils.FileLogger
+import com.google.notes.utils.OriginalFileAction
+import com.google.notes.utils.SecureDelete
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +42,8 @@ data class PickerUiState(
 }
 
 class PickerPresenter(
+    private val context: Context,
+    private val appPreferences: AppPreferences,
     private val mediaSource: PickerSource,
     private val fileSource: PickerSource,
     private val importEntries: ImportEntries,
@@ -158,7 +165,7 @@ class PickerPresenter(
     fun toggleSelectAll() {
         val visible = _state.value.entries
         val allVisibleSelected = visible.isNotEmpty() &&
-            visible.all { selectedEntries.containsKey(it.key) }
+                visible.all { selectedEntries.containsKey(it.key) }
 
         if (allVisibleSelected) {
             selectedEntries.clear()
@@ -207,11 +214,35 @@ class PickerPresenter(
                 return@launch
             }
 
+            // Применяем выбранное действие к оригиналам
+            handleOriginalFiles(result.importedUris)
+
             selectedEntries.clear()
 
             _state.update { it.copy(importing = false, selected = emptySet()) }
 
             onFinished(result.imported, result.failed)
+        }
+    }
+
+    private suspend fun handleOriginalFiles(uris: List<android.net.Uri>) {
+        val action = appPreferences.originalFileAction
+        if (action == OriginalFileAction.KEEP) return
+
+        uris.forEach { uri ->
+            try {
+                val success = when (action) {
+                    OriginalFileAction.DELETE -> SecureDelete.delete(context, uri)
+                    OriginalFileAction.SHRED -> SecureDelete.shred(context, uri)
+                    OriginalFileAction.KEEP -> true
+                }
+
+                if (success) {
+                    FileLogger.i("PickerPresenter", "Original handled ($action): $uri")
+                }
+            } catch (e: Exception) {
+                FileLogger.e("PickerPresenter", "Failed to handle original: $uri", e)
+            }
         }
     }
 

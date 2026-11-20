@@ -70,21 +70,23 @@ class MediaPickerSource(
                 val addedIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
 
                 while (cursor.moveToNext()) {
-                    val contentUri = ContentUris.withAppendedId(uri, cursor.getLong(idIndex)).toString()
+                    val contentUri = ContentUris.withAppendedId(uri, cursor.getLong(idIndex))
+                    val contentUriString = contentUri.toString()
                     val modified = cursor.getLong(modifiedIndex)
                     val added = cursor.getLong(addedIndex)
                     val timestamp = (if (modified > 0) modified else added) * 1000L
 
                     result.add(
                         PickerEntry(
-                            key = contentUri,
+                            key = contentUriString,
                             name = cursor.getString(nameIndex) ?: "Файл",
                             isDirectory = false,
                             mimeType = cursor.getString(mimeIndex)
                                 ?: if (video) "video/mp4" else "image/jpeg",
                             sizeBytes = cursor.getLong(sizeIndex),
                             modifiedAt = timestamp,
-                            previewKey = contentUri
+                            previewKey = contentUriString,
+                            uri = contentUri
                         )
                     )
                 }
@@ -119,6 +121,7 @@ class FilePickerSource(
             .filter { !it.name.startsWith(".") && it.canRead() }
             .map { file ->
                 val mime = if (file.isDirectory) null else mimeOf(file.name)
+                val fileUri = Uri.fromFile(file)
 
                 PickerEntry(
                     key = file.absolutePath,
@@ -128,7 +131,8 @@ class FilePickerSource(
                     sizeBytes = if (file.isFile) file.length() else 0L,
                     modifiedAt = file.lastModified(),
                     previewKey = if (mime?.startsWith("image/") == true) file.absolutePath else null,
-                    childCount = if (file.isDirectory) file.list()?.size ?: 0 else 0
+                    childCount = if (file.isDirectory) file.list()?.size ?: 0 else 0,
+                    uri = if (!file.isDirectory) fileUri else null
                 )
             }
             .sortedWith(
