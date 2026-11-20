@@ -19,18 +19,13 @@ class InMemoryNodesRepository(
     private val idCounter = AtomicLong(0L)
 
     init {
-        if (seedData) {
-            seed()
-        }
+        if (seedData) seed()
     }
 
-    fun snapshot(): List<NoteNode> {
-        return nodes.value.values.toList()
-    }
+    fun snapshot(): List<NoteNode> = nodes.value.values.toList()
 
     private fun seed() {
         val now = System.currentTimeMillis()
-
         val folderId = nextId()
         val noteId = nextId()
 
@@ -58,41 +53,25 @@ class InMemoryNodesRepository(
         )
     }
 
-    private fun nextId(): Long {
-        return idCounter.incrementAndGet()
+    private fun nextId(): Long = idCounter.incrementAndGet()
+
+    override fun observeChildren(parentId: Long): Flow<List<NoteNode>> = nodes.map { current ->
+        current.values
+            .filter { it.parentId == parentId }
+            .sortedWith(compareBy({ it.sortOrder }, { it.id }))
     }
 
-    override fun observeChildren(parentId: Long): Flow<List<NoteNode>> {
-        return nodes.map { current ->
-            current.values
-                .filter { it.parentId == parentId }
-                .sortedWith(compareBy({ it.sortOrder }, { it.id }))
-        }
-    }
+    override fun observeAll(): Flow<List<NoteNode>> = nodes.map { it.values.toList() }
 
-    override fun observeAll(): Flow<List<NoteNode>> {
-        return nodes.map { current ->
-            current.values.toList()
-        }
-    }
+    override fun observeNode(id: Long): Flow<NoteNode?> = nodes.map { it[id] }
 
-    override fun observeNode(id: Long): Flow<NoteNode?> {
-        return nodes.map { current ->
-            current[id]
-        }
-    }
+    override suspend fun getNode(id: Long): NoteNode? = nodes.value[id]
 
-    override suspend fun getNode(id: Long): NoteNode? {
-        return nodes.value[id]
-    }
+    override suspend fun createFolder(parentId: Long, title: String): Long =
+        createNode(parentId, NodeType.FOLDER, title, "")
 
-    override suspend fun createFolder(parentId: Long, title: String): Long {
-        return createNode(parentId, NodeType.FOLDER, title, "")
-    }
-
-    override suspend fun createNote(parentId: Long, title: String): Long {
-        return createNode(parentId, NodeType.NOTE, title, "")
-    }
+    override suspend fun createNote(parentId: Long, title: String): Long =
+        createNode(parentId, NodeType.NOTE, title, "")
 
     override suspend fun createFile(
         parentId: Long,
@@ -100,34 +79,15 @@ class InMemoryNodesRepository(
         mimeType: String?,
         sizeBytes: Long,
         attachmentId: String
-    ): Long {
-        return createNode(
-            parentId = parentId,
-            type = NodeType.FILE,
-            title = title,
-            content = "",
-            mimeType = mimeType,
-            sizeBytes = sizeBytes,
-            attachmentId = attachmentId
-        )
-    }
-
-    override suspend fun createGeoPoint(
-        parentId: Long,
-        title: String,
-        latitude: Double,
-        longitude: Double,
-        description: String
-    ): Long {
-        return createNode(
-            parentId = parentId,
-            type = NodeType.GEO_POINT,
-            title = title,
-            content = description,
-            latitude = latitude,
-            longitude = longitude
-        )
-    }
+    ): Long = createNode(
+        parentId = parentId,
+        type = NodeType.FILE,
+        title = title,
+        content = "",
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+        attachmentId = attachmentId
+    )
 
     override suspend fun createGeoPoint(
         parentId: Long,
@@ -136,63 +96,30 @@ class InMemoryNodesRepository(
         longitude: Double,
         description: String,
         attachmentId: String?
-    ): Long {
-        return createNode(
-            parentId = parentId,
-            type = NodeType.GEO_POINT,
-            title = title,
-            content = description,
-            attachmentId = attachmentId,
-            latitude = latitude,
-            longitude = longitude
-        )
-    }
-
-    override suspend fun setAttachment(
-        id: Long,
-        attachmentId: String?,
-        mimeType: String?,
-        sizeBytes: Long
-    ) {
-        val now = System.currentTimeMillis()
-
-        nodes.update { current ->
-            val node = current[id] ?: return@update current
-
-            current + (
-                    id to node.copy(
-                        attachmentId = attachmentId,
-                        mimeType = mimeType ?: node.mimeType,
-                        sizeBytes = sizeBytes,
-                        updatedAt = now
-                    )
-                    )
-        }
-    }
+    ): Long = createNode(
+        parentId = parentId,
+        type = NodeType.GEO_POINT,
+        title = title,
+        content = description,
+        attachmentId = attachmentId,
+        latitude = latitude,
+        longitude = longitude,
+        photoIds = listOfNotNull(attachmentId)
+    )
 
     override suspend fun updateTitle(id: Long, title: String) {
         val now = System.currentTimeMillis()
-
         nodes.update { current ->
             val node = current[id] ?: return@update current
-
             current + (id to node.copy(title = title, updatedAt = now))
         }
     }
 
     override suspend fun updateNote(id: Long, title: String, content: String) {
         val now = System.currentTimeMillis()
-
         nodes.update { current ->
             val node = current[id] ?: return@update current
-
-            current + (
-                id to node.copy(
-                    title = title,
-                    content = content,
-                    updatedAt = now
-                )
-            )
+            current + (id to node.copy(title = title, content = content, updatedAt = now))
         }
     }
 
@@ -204,10 +131,8 @@ class InMemoryNodesRepository(
         description: String
     ) {
         val now = System.currentTimeMillis()
-
         nodes.update { current ->
             val node = current[id] ?: return@update current
-
             current + (
                 id to node.copy(
                     title = title,
@@ -220,9 +145,62 @@ class InMemoryNodesRepository(
         }
     }
 
+    override suspend fun setAttachment(
+        id: Long,
+        attachmentId: String?,
+        mimeType: String?,
+        sizeBytes: Long
+    ) {
+        val now = System.currentTimeMillis()
+        nodes.update { current ->
+            val node = current[id] ?: return@update current
+            current + (
+                id to node.copy(
+                    attachmentId = attachmentId,
+                    mimeType = mimeType ?: node.mimeType,
+                    sizeBytes = sizeBytes,
+                    photoIds = listOfNotNull(attachmentId),
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    override suspend fun addGeoPhoto(id: Long, attachmentId: String) {
+        val now = System.currentTimeMillis()
+        nodes.update { current ->
+            val node = current[id] ?: return@update current
+            if (attachmentId in node.photoIds) return@update current
+
+            val photos = node.photoIds + attachmentId
+            current + (
+                id to node.copy(
+                    photoIds = photos,
+                    attachmentId = photos.first(),
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    override suspend fun removeGeoPhoto(id: Long, attachmentId: String) {
+        val now = System.currentTimeMillis()
+        nodes.update { current ->
+            val node = current[id] ?: return@update current
+
+            val photos = node.photoIds.filterNot { it == attachmentId }
+            current + (
+                id to node.copy(
+                    photoIds = photos,
+                    attachmentId = photos.firstOrNull(),
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
     override suspend fun move(id: Long, newParentId: Long) {
         val now = System.currentTimeMillis()
-
         nodes.update { current ->
             val node = current[id] ?: return@update current
 
@@ -242,8 +220,8 @@ class InMemoryNodesRepository(
 
     override suspend fun delete(id: Long) {
         nodes.update { current ->
-            val idsToDelete = NodeHierarchy.subtreeIds(current.values, id)
-            current.filterKeys { it !in idsToDelete }
+            val ids = NodeHierarchy.subtreeIds(current.values, id)
+            current.filterKeys { it !in ids }
         }
     }
 
@@ -251,13 +229,9 @@ class InMemoryNodesRepository(
         if (nodes.isEmpty()) return
 
         val maxId = nodes.maxOfOrNull { it.id } ?: 0L
-        idCounter.accumulateAndGet(maxId) { current, incoming ->
-            max(current, incoming)
-        }
+        idCounter.accumulateAndGet(maxId) { current, incoming -> max(current, incoming) }
 
-        this.nodes.update { current ->
-            current + nodes.associateBy { it.id }
-        }
+        this.nodes.update { current -> current + nodes.associateBy { it.id } }
     }
 
     override suspend fun reorder(parentId: Long, orderedIds: List<Long>) {
@@ -266,13 +240,8 @@ class InMemoryNodesRepository(
 
             orderedIds.forEachIndexed { index, nodeId ->
                 val node = updated[nodeId]
-
                 if (node != null && node.parentId == parentId) {
-                    updated = updated + (
-                        nodeId to node.copy(
-                            sortOrder = (index + 1) * SORT_STEP
-                        )
-                    )
+                    updated = updated + (nodeId to node.copy(sortOrder = (index + 1) * SORT_STEP))
                 }
             }
 
@@ -289,7 +258,8 @@ class InMemoryNodesRepository(
         sizeBytes: Long = 0L,
         attachmentId: String? = null,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        photoIds: List<String> = emptyList()
     ): Long {
         val id = nextId()
         val now = System.currentTimeMillis()
@@ -299,23 +269,24 @@ class InMemoryNodesRepository(
                 .filter { it.parentId == parentId }
                 .maxOfOrNull { it.sortOrder } ?: 0L
 
-            val newNode = NoteNode(
-                id = id,
-                parentId = parentId,
-                type = type,
-                title = title,
-                content = content,
-                sortOrder = maxSort + SORT_STEP,
-                createdAt = now,
-                updatedAt = now,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-                attachmentId = attachmentId,
-                latitude = latitude,
-                longitude = longitude
+            current + (
+                id to NoteNode(
+                    id = id,
+                    parentId = parentId,
+                    type = type,
+                    title = title,
+                    content = content,
+                    sortOrder = maxSort + SORT_STEP,
+                    createdAt = now,
+                    updatedAt = now,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes,
+                    attachmentId = attachmentId,
+                    latitude = latitude,
+                    longitude = longitude,
+                    photoIds = photoIds
+                )
             )
-
-            current + (id to newNode)
         }
 
         return id

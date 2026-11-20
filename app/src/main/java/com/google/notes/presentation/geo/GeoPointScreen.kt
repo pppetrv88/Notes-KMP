@@ -16,10 +16,14 @@ import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,11 +35,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -44,17 +51,18 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -79,9 +87,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -98,12 +113,11 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.notes.data.routing.OnlineRouter
-import com.google.notes.domain.model.GeoPhotos
 import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.presentation.picker.PhotoPickerScreen
-import com.google.notes.presentation.viewer.PhotoViewerDialog
+import com.google.notes.presentation.viewer.rememberAttachmentThumbnail
 import com.google.notes.utils.FileLogger
 import com.google.notes.utils.OfflineMapManager
 import com.google.notes.utils.OfflineRouter
@@ -163,15 +177,11 @@ fun GeoPointScreen(
     var routeDistance by remember { mutableStateOf<Double?>(null) }
     var routeDuration by remember { mutableStateOf<Double?>(null) }
     var routeMode by remember { mutableStateOf("") }
-    var routeNote by remember { mutableStateOf<String?>(null) }
-    var detourRatio by remember { mutableFloatStateOf(0f) }
-    var alternativesUsed by remember { mutableIntStateOf(0) }
 
     var isLoadingRoute by remember { mutableStateOf(false) }
     var isOfflineRouting by remember { mutableStateOf(false) }
     var hasCenteredOnUser by remember { mutableStateOf(false) }
     var autoCenterEnabled by remember { mutableStateOf(false) }
-    var forceDirect by remember { mutableStateOf(false) }
     var transportMode by remember { mutableStateOf("foot") }
     var isOfflineMode by remember { mutableStateOf(false) }
     var currentRegionId by remember { mutableStateOf<String?>(null) }
@@ -186,8 +196,7 @@ fun GeoPointScreen(
     var scaleBarWidth by remember { mutableStateOf(100.dp) }
 
     var showPhotoPicker by remember { mutableStateOf(false) }
-    var showPhotoViewer by remember { mutableStateOf(false) }
-    var viewerIndex by remember { mutableIntStateOf(0) }
+    var showPhotoPreview by remember { mutableStateOf(false) }
     var previewIndex by remember { mutableIntStateOf(0) }
 
     val currentLocationRef = remember { AtomicReference<Location?>(null) }
@@ -205,15 +214,23 @@ fun GeoPointScreen(
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                    PackageManager.PERMISSION_GRANTED
+                PackageManager.PERMISSION_GRANTED
         )
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { hasLocationPermission = it.values.any { granted -> granted } }
+    ) { result -> hasLocationPermission = result.values.any { it } }
 
-    val photoIds = GeoPhotos.of(target)
+    val photos: List<String> = remember(target) {
+        val node = target
+        when {
+            node == null -> emptyList()
+            node.photoIds.isNotEmpty() -> node.photoIds
+            node.attachmentId != null -> listOf(node.attachmentId)
+            else -> emptyList()
+        }
+    }
 
     fun updateScaleBar(zoom: Double, latitude: Double) {
         val metersPerPixel = 156543.03 * cos(latitude * PI / 180) / 2.0.pow(zoom)
@@ -287,6 +304,7 @@ fun GeoPointScreen(
                 style.addLayerAbove(connectionEndLayer, topLayerId)
                 style.addLayerAbove(connectionStartLayer, "connection_end_layer")
                 style.addLayerAbove(routeLayer, "connection_start_layer")
+                FileLogger.i("Map", "[$logPrefix] route layers ABOVE '$topLayerId'")
             } else {
                 style.addLayer(connectionEndLayer)
                 style.addLayer(connectionStartLayer)
@@ -304,10 +322,9 @@ fun GeoPointScreen(
             userLayerRef = userLayer
 
             val targetSource = GeoJsonSource("target_source")
-            target?.let { t ->
-                if (t.latitude != null && t.longitude != null) {
-                    targetSource.setGeoJson(pointGeoJson(t.latitude, t.longitude))
-                }
+            val node = target
+            if (node?.latitude != null && node.longitude != null) {
+                targetSource.setGeoJson(pointGeoJson(node.latitude, node.longitude))
             }
             style.addSource(targetSource)
             style.addLayer(
@@ -327,7 +344,7 @@ fun GeoPointScreen(
 
             FileLogger.i("Map", "[$logPrefix] layers=${style.layers.size}")
         } catch (e: Exception) {
-            FileLogger.e("Map", "[$logPrefix] setup failed", e)
+            FileLogger.e("Map", "[$logPrefix] failed to setup style", e)
         }
     }
 
@@ -384,20 +401,20 @@ fun GeoPointScreen(
         }
     }
 
-    LaunchedEffect(mapRef, target?.id) {
+    LaunchedEffect(mapRef, target) {
         val map = mapRef ?: return@LaunchedEffect
-        val t = target ?: return@LaunchedEffect
+        val node = target ?: return@LaunchedEffect
         if (map.style != null) return@LaunchedEffect
 
-        val geoStyle = resolveGeoStyle(context, regions, t.latitude, t.longitude)
+        val geoStyle = resolveGeoStyle(context, regions, node.latitude, node.longitude)
         isOfflineMode = geoStyle.isOffline
         currentRegionId = geoStyle.regionId
 
         map.setStyle(geoStyle.builder) { style ->
             setupMapStyle(style, "initial")
 
-            val lat = t.latitude
-            val lon = t.longitude
+            val lat = node.latitude
+            val lon = node.longitude
             if (lat != null && lon != null) {
                 map.cameraPosition = CameraPosition.Builder()
                     .target(LatLng(lat, lon))
@@ -407,11 +424,12 @@ fun GeoPointScreen(
         }
     }
 
-    LaunchedEffect(target?.id, mapRef) {
-        val t = target ?: return@LaunchedEffect
-        val style = mapRef?.style ?: return@LaunchedEffect
-        val lat = t.latitude ?: return@LaunchedEffect
-        val lon = t.longitude ?: return@LaunchedEffect
+    LaunchedEffect(target, mapRef) {
+        val node = target ?: return@LaunchedEffect
+        val map = mapRef ?: return@LaunchedEffect
+        val style = map.style ?: return@LaunchedEffect
+        val lat = node.latitude ?: return@LaunchedEffect
+        val lon = node.longitude ?: return@LaunchedEffect
 
         runCatching {
             style.getSourceAs<GeoJsonSource>("target_source")?.setGeoJson(pointGeoJson(lat, lon))
@@ -429,8 +447,9 @@ fun GeoPointScreen(
                 LocationManager.GPS_PROVIDER,
                 LocationManager.NETWORK_PROVIDER,
                 LocationManager.PASSIVE_PROVIDER
-            ).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-                .maxByOrNull { it.time }
+            ).mapNotNull { provider ->
+                runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.time }
         }.getOrNull()
 
         if (last != null && currentLocation == null) currentLocation = last
@@ -445,20 +464,20 @@ fun GeoPointScreen(
         }
     }
 
-    LaunchedEffect(target?.id, transportMode, routeRegenCounter, forceDirect) {
-        val t = target ?: return@LaunchedEffect
-        val tLat = t.latitude ?: return@LaunchedEffect
-        val tLon = t.longitude ?: return@LaunchedEffect
+    LaunchedEffect(target, transportMode, routeRegenCounter) {
+        val node = target ?: return@LaunchedEffect
+        val tLat = node.latitude ?: return@LaunchedEffect
+        val tLon = node.longitude ?: return@LaunchedEffect
 
         val region = RegionsProvider.findRegionForPoint(regions, tLat, tLon)
             ?: currentLocationRef.get()?.let {
                 RegionsProvider.findRegionForPoint(regions, it.latitude, it.longitude)
             }
 
-        if (!forceDirect && region != null && OfflineRouter.isGraphDownloaded(context, region.id)) {
+        if (region != null && OfflineRouter.isGraphDownloaded(context, region.id)) {
             val loadError = withContext(Dispatchers.IO) { OfflineRouter.loadGraph(context, region.id) }
             isOfflineRouting = loadError == null
-            if (loadError != null) routeNote = loadError
+            if (loadError != null) FileLogger.e("Route", "graph load failed: $loadError")
         } else {
             isOfflineRouting = false
         }
@@ -468,93 +487,81 @@ fun GeoPointScreen(
         while (true) {
             try {
                 val cur = currentLocationRef.get()
+                val currentTransport = transportMode
+
+                val useOffline = if (region != null && !graphLoadFailed) {
+                    if (!isOfflineRouting && OfflineRouter.isGraphDownloaded(context, region.id)) {
+                        val loadError = withContext(Dispatchers.IO) { OfflineRouter.loadGraph(context, region.id) }
+                        if (loadError != null) {
+                            graphLoadFailed = true
+                            false
+                        } else {
+                            isOfflineRouting = true
+                            true
+                        }
+                    } else if (isOfflineRouting && !OfflineRouter.isGraphDownloaded(context, region.id)) {
+                        OfflineRouter.unloadGraph()
+                        isOfflineRouting = false
+                        false
+                    } else {
+                        isOfflineRouting
+                    }
+                } else {
+                    if (isOfflineRouting) {
+                        OfflineRouter.unloadGraph()
+                        isOfflineRouting = false
+                    }
+                    false
+                }
 
                 if (cur == null) {
-                    routeNote = "Нет GPS-фикса"
+                    FileLogger.d("Route", "waiting for GPS")
                 } else {
                     isLoadingRoute = true
-                    routeNote = null
-                    detourRatio = 0f
-                    alternativesUsed = 0
-
-                    val straight = distanceBetween(cur.latitude, cur.longitude, tLat, tLon)
 
                     var points: List<Pair<Double, Double>>? = null
                     var distance: Double? = null
                     var duration: Double? = null
                     var mode = ""
 
-                    if (forceDirect) {
-                        mode = "forced"
-                    } else {
-                        val useOffline = if (region != null && !graphLoadFailed) {
-                            if (!isOfflineRouting && OfflineRouter.isGraphDownloaded(context, region.id)) {
-                                val loadError = withContext(Dispatchers.IO) {
-                                    OfflineRouter.loadGraph(context, region.id)
-                                }
-                                if (loadError != null) {
-                                    graphLoadFailed = true
-                                    routeNote = loadError
-                                    false
-                                } else {
-                                    isOfflineRouting = true
-                                    true
-                                }
-                            } else {
-                                isOfflineRouting
-                            }
-                        } else false
+                    if (useOffline) {
+                        val vehicle = if (currentTransport == "car") "car" else "foot"
 
-                        if (useOffline) {
-                            val vehicle = if (transportMode == "car") "car" else "foot"
-
-                            val future = executorRef.get().submit<OfflineRouter.Outcome> {
-                                OfflineRouter.route(cur.latitude, cur.longitude, tLat, tLon, vehicle)
-                            }
-
-                            try {
-                                when (val outcome = future.get(12, TimeUnit.SECONDS)) {
-                                    is OfflineRouter.Outcome.Ok -> {
-                                        val route = outcome.route
-                                        if (route.points.size >= 2) {
-                                            points = route.points
-                                            distance = route.distanceMeters
-                                            duration = route.durationSeconds
-                                            mode = "offline"
-                                            alternativesUsed = route.alternatives
-
-                                            if (straight in 30.0..800.0 && distance > straight * 2.4) {
-                                                detourRatio = (distance / straight).toFloat()
-                                            }
-                                        }
-                                    }
-
-                                    is OfflineRouter.Outcome.Failed -> {
-                                        routeNote = outcome.reason
-                                    }
-                                }
-                            } catch (e: TimeoutException) {
-                                future.cancel(true)
-                                routeNote = "Таймаут построения маршрута"
-                                val old = executorRef.getAndSet(Executors.newSingleThreadExecutor())
-                                old.shutdownNow()
-                            } catch (e: Exception) {
-                                routeNote = e.message ?: "Ошибка построения"
-                                FileLogger.e("Route", "offline attempt failed", e)
-                            }
+                        val future = executorRef.get().submit<Pair<List<Pair<Double, Double>>?, Double?>?> {
+                            val pts = OfflineRouter.getRoute(cur.latitude, cur.longitude, tLat, tLon, vehicle)
+                            val dist = if (pts != null) {
+                                OfflineRouter.getRouteDistance(cur.latitude, cur.longitude, tLat, tLon, vehicle)
+                            } else null
+                            Pair(pts, dist)
                         }
 
-                        if (points == null) {
-                            val online = OnlineRouter.route(cur.latitude, cur.longitude, tLat, tLon, transportMode)
-                            if (online != null && online.points.size >= 2) {
-                                points = online.points
-                                distance = online.distanceMeters
-                                duration = online.durationSeconds
-                                mode = "online"
-                                if (straight in 30.0..800.0 && distance > straight * 2.4) {
-                                    detourRatio = (distance / straight).toFloat()
+                        try {
+                            val routeResult = future.get(10, TimeUnit.SECONDS)
+                            val pts = routeResult?.first
+                            val dist = routeResult?.second
+
+                            if (pts != null && pts.size >= 2) {
+                                points = pts
+                                distance = dist
+                                duration = dist?.let { d ->
+                                    if (currentTransport == "car") d / (50.0 / 3.6) else d / (5.0 / 3.6)
                                 }
+                                mode = "offline"
                             }
+                        } catch (e: TimeoutException) {
+                            future.cancel(true)
+                            val old = executorRef.getAndSet(Executors.newSingleThreadExecutor())
+                            old.shutdownNow()
+                        } catch (e: Exception) {
+                            FileLogger.e("Route", "route failed", e)
+                        }
+                    } else {
+                        val online = OnlineRouter.route(cur.latitude, cur.longitude, tLat, tLon, currentTransport)
+                        if (online != null && online.points.size >= 2) {
+                            points = online.points
+                            distance = online.distanceMeters
+                            duration = online.durationSeconds
+                            mode = "online"
                         }
                     }
 
@@ -582,9 +589,13 @@ fun GeoPointScreen(
                         connectionStartPoints = emptyList()
                         connectionEndPoints = listOf(Pair(cur.latitude, cur.longitude), Pair(tLat, tLon))
 
-                        routeMode = if (forceDirect) "forced" else "direct"
-                        routeDistance = straight
-                        routeDuration = straight / if (transportMode == "car") 13.9 else 1.39
+                        distance = distanceBetween(cur.latitude, cur.longitude, tLat, tLon)
+                        duration = distance?.let { d ->
+                            if (currentTransport == "car") d / (50.0 / 3.6) else d / (5.0 / 3.6)
+                        }
+                        routeMode = "direct"
+                        routeDistance = distance
+                        routeDuration = duration
                     }
 
                     isLoadingRoute = false
@@ -593,9 +604,7 @@ fun GeoPointScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                FileLogger.e("Route", "loop crashed", e)
-                routeNote = e.message
-                isLoadingRoute = false
+                FileLogger.e("Route", "loop iteration crashed", e)
             }
 
             delay(5000)
@@ -613,7 +622,7 @@ fun GeoPointScreen(
             }
 
             val routeColor = when {
-                routeMode == "direct" || routeMode == "forced" -> "#7E57C2"
+                routeMode == "direct" -> "#9E9E9E"
                 transportMode == "car" -> "#E65100"
                 else -> "#1565C0"
             }
@@ -635,36 +644,35 @@ fun GeoPointScreen(
             delay(700)
             runCatching {
                 val box = RectF(0f, 0f, mapView.width.toFloat(), mapView.height.toFloat())
-                FileLogger.i(
-                    "RenderCheck",
-                    "route=${map.queryRenderedFeatures(box, "route_layer").size} " +
-                            "user=${map.queryRenderedFeatures(box, "user_layer").size} mode=$routeMode"
-                )
+                val routeFeatures = map.queryRenderedFeatures(box, "route_layer")
+                FileLogger.i("RenderCheck", "route=${routeFeatures.size}")
             }
         } catch (e: Exception) {
-            FileLogger.e("Route", "draw failed", e)
+            FileLogger.e("Route", "main route effect failed", e)
         }
     }
 
     LaunchedEffect(connectionStartPoints, connectionEndPoints) {
         try {
             val style = mapRef?.style ?: return@LaunchedEffect
+            val startSource = style.getSourceAs<GeoJsonSource>("connection_start_source")
+            val endSource = style.getSourceAs<GeoJsonSource>("connection_end_source")
 
-            style.getSourceAs<GeoJsonSource>("connection_start_source")
-                ?.setGeoJson(
-                    if (connectionStartPoints.size >= 2) pointsToLineString(connectionStartPoints)
-                    else emptyLineString()
-                )
+            if (connectionStartPoints.size >= 2) {
+                startSource?.setGeoJson(pointsToLineString(connectionStartPoints))
+            } else {
+                startSource?.setGeoJson(emptyLineString())
+            }
 
-            style.getSourceAs<GeoJsonSource>("connection_end_source")
-                ?.setGeoJson(
-                    if (connectionEndPoints.size >= 2) pointsToLineString(connectionEndPoints)
-                    else emptyLineString()
-                )
+            if (connectionEndPoints.size >= 2) {
+                endSource?.setGeoJson(pointsToLineString(connectionEndPoints))
+            } else {
+                endSource?.setGeoJson(emptyLineString())
+            }
 
             mapRef?.triggerRepaint()
         } catch (e: Exception) {
-            FileLogger.e("Route", "connection draw failed", e)
+            FileLogger.e("Route", "connection effect failed", e)
         }
     }
 
@@ -676,14 +684,14 @@ fun GeoPointScreen(
                 ?.setGeoJson(pointGeoJson(loc.latitude, loc.longitude))
 
             mapRef?.let { map ->
-                val targetLatLng = LatLng(loc.latitude, loc.longitude)
+                val userLatLng = LatLng(loc.latitude, loc.longitude)
                 if (!hasCenteredOnUser) {
-                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(targetLatLng, 15.0), 1000)
+                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(userLatLng, 15.0), 1000)
                     hasCenteredOnUser = true
                 } else if (autoCenterEnabled) {
-                    val currentTarget = map.cameraPosition.target
-                    if (currentTarget == null || currentTarget.distanceTo(targetLatLng) > 50) {
-                        map.animateCamera(CameraUpdateFactory.newLatLng(targetLatLng), 1000)
+                    val cameraTarget = map.cameraPosition.target
+                    if (cameraTarget == null || cameraTarget.distanceTo(userLatLng) > 50) {
+                        map.animateCamera(CameraUpdateFactory.newLatLng(userLatLng), 1000)
                     }
                 }
             }
@@ -754,22 +762,25 @@ fun GeoPointScreen(
 
     val straightDistance = remember(currentLocation, target) {
         val cur = currentLocation
-        val t = target
-        if (cur != null && t?.latitude != null && t.longitude != null) {
-            distanceBetween(cur.latitude, cur.longitude, t.latitude, t.longitude)
+        val node = target
+        if (cur != null && node?.latitude != null && node.longitude != null) {
+            distanceBetween(cur.latitude, cur.longitude, node.latitude, node.longitude)
         } else null
     }
 
     fun showWholeRoute() {
         val map = mapRef ?: return
-        val t = target
+        val node = target
         val builder = LatLngBounds.Builder()
         var count = 0
 
         routePoints.forEach { builder.include(LatLng(it.first, it.second)); count++ }
         connectionEndPoints.forEach { builder.include(LatLng(it.first, it.second)); count++ }
         currentLocationRef.get()?.let { builder.include(LatLng(it.latitude, it.longitude)); count++ }
-        if (t?.latitude != null && t.longitude != null) { builder.include(LatLng(t.latitude, t.longitude)); count++ }
+        if (node?.latitude != null && node.longitude != null) {
+            builder.include(LatLng(node.latitude, node.longitude))
+            count++
+        }
 
         if (count < 2) return
 
@@ -779,32 +790,29 @@ fun GeoPointScreen(
         }
     }
 
-    suspend fun persistPhotos(ids: List<String>) {
-        val current = target ?: return
-        withContext(Dispatchers.IO) {
-            nodes.setAttachment(current.id, GeoPhotos.encode(ids), "image/jpeg", 0L)
+    fun removePhoto(attachmentId: String) {
+        val node = target ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) { nodes.removeGeoPhoto(node.id, attachmentId) }
+            val updated = withContext(Dispatchers.IO) { nodes.getNode(node.id) }
+            target = updated
+
+            val left = updated?.photoIds.orEmpty()
+            if (left.isEmpty()) {
+                showPhotoPreview = false
+            } else {
+                previewIndex = previewIndex.coerceAtMost(left.lastIndex)
+            }
+
+            snackbarHostState.showSnackbar("Фото убрано")
         }
-        target = withContext(Dispatchers.IO) { nodes.getNode(current.id) }
     }
 
-    val diagnosticMessage = buildString {
-        append("Режим: ")
-        append(
-            when (routeMode) {
-                "offline" -> "оффлайн-роутинг"
-                "online" -> "онлайн-роутинг"
-                "forced" -> "по прямой (вручную)"
-                "direct" -> "по прямой (маршрут не найден)"
-                else -> "ожидание"
-            }
-        )
-        if (alternativesUsed > 1) append("\nВыбран кратчайший из $alternativesUsed вариантов")
-        if (detourRatio > 0f) {
-            append("\nКрюк ×${"%.1f".format(Locale.US, detourRatio)} относительно прямой")
-            append("\nТочка может быть за забором, водой или ж/д — включите режим «по прямой»")
-        }
-        routeNote?.let { append("\n$it") }
-        straightDistance?.let { append("\nПо прямой: ${it.toInt()} м") }
+    val modeLabel = when {
+        routeMode == "direct" -> "по прямой"
+        isOfflineRouting -> "оффлайн"
+        routeMode == "online" -> "онлайн"
+        else -> "поиск маршрута"
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -825,9 +833,9 @@ fun GeoPointScreen(
                         }
                         IconButton(
                             onClick = {
-                                val t = target ?: return@IconButton
-                                val lat = t.latitude ?: return@IconButton
-                                val lon = t.longitude ?: return@IconButton
+                                val node = target ?: return@IconButton
+                                val lat = node.latitude ?: return@IconButton
+                                val lon = node.longitude ?: return@IconButton
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 clipboard.setPrimaryClip(
                                     ClipData.newPlainText("Координаты", "%.6f, %.6f".format(Locale.US, lat, lon))
@@ -851,10 +859,10 @@ fun GeoPointScreen(
                         .padding(start = 16.dp, bottom = panelHeight + 16.dp)
                         .background(scheme.surface.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(Modifier.width(scaleBarWidth).height(2.dp).background(scheme.onSurface))
-                    Spacer(Modifier.width(8.dp))
                     Text(scaleLabel, style = MaterialTheme.typography.labelSmall, color = scheme.onSurface)
                 }
 
@@ -863,7 +871,8 @@ fun GeoPointScreen(
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .padding(end = 16.dp, bottom = panelHeight + 12.dp)
-                        .zIndex(100f)
+                        .zIndex(100f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     FloatingActionButton(
                         onClick = { showWholeRoute() },
@@ -871,10 +880,8 @@ fun GeoPointScreen(
                         containerColor = scheme.tertiaryContainer,
                         contentColor = scheme.onTertiaryContainer
                     ) {
-                        Icon(Icons.Default.ZoomOutMap, contentDescription = "Показать маршрут целиком")
+                        Icon(Icons.Default.ZoomOutMap, contentDescription = "Показать целиком")
                     }
-
-                    Spacer(Modifier.height(12.dp))
 
                     FloatingActionButton(
                         onClick = {
@@ -898,8 +905,6 @@ fun GeoPointScreen(
                             contentDescription = "Автоцентрирование"
                         )
                     }
-
-                    Spacer(Modifier.height(12.dp))
 
                     FloatingActionButton(
                         onClick = {
@@ -934,183 +939,189 @@ fun GeoPointScreen(
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CompassRose(roseSize = 40.dp, azimuth = deviceAzimuth)
+                            GeoCompassRose(roseSize = 44.dp, azimuth = deviceAzimuth)
 
-                            Spacer(Modifier.weight(1f))
+                            Spacer(Modifier.width(10.dp))
 
-                            StatusIcon(
-                                icon = if (transportMode == "car") Icons.Default.DirectionsCar else Icons.Default.DirectionsWalk,
-                                label = if (transportMode == "car") "На машине" else "Пешком",
-                                container = scheme.primaryContainer,
-                                content = scheme.onPrimaryContainer,
-                                onClick = { transportMode = if (transportMode == "car") "foot" else "car" }
-                            )
-
-                            Spacer(Modifier.width(6.dp))
-
-                            StatusIcon(
-                                icon = Icons.Default.LinearScale,
-                                label = if (forceDirect) "Вернуть построение по дорогам" else "Показать по прямой",
-                                container = if (forceDirect) scheme.tertiaryContainer else scheme.surfaceVariant,
-                                content = if (forceDirect) scheme.onTertiaryContainer else scheme.onSurfaceVariant,
-                                onClick = { forceDirect = !forceDirect }
-                            )
-
-                            Spacer(Modifier.width(6.dp))
-
-                            StatusIcon(
-                                icon = if (isOfflineMode) Icons.Default.CloudOff else Icons.Default.CloudDone,
-                                label = when {
-                                    isOfflineMode && isOfflineRouting -> "Оффлайн: карта и роутинг"
-                                    isOfflineMode -> "Оффлайн-карта"
-                                    isOfflineRouting -> "Оффлайн-роутинг"
-                                    else -> "Онлайн"
-                                },
-                                container = if (isOfflineMode) scheme.secondaryContainer else scheme.surfaceVariant,
-                                content = if (isOfflineMode) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                onClick = onOpenOfflineMaps
-                            )
-
-                            Spacer(Modifier.width(6.dp))
-
-                            StatusIcon(
-                                icon = Icons.Default.Refresh,
-                                label = "Перестроить маршрут",
-                                container = scheme.surfaceVariant,
-                                content = scheme.onSurfaceVariant,
-                                onClick = { routeRegenCounter++ }
-                            )
-
-                            Spacer(Modifier.width(6.dp))
-
-                            StatusIcon(
-                                icon = if (isPanelExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                                label = if (isPanelExpanded) "Свернуть" else "Развернуть",
-                                container = Color.Transparent,
-                                content = scheme.onSurfaceVariant,
-                                onClick = { isPanelExpanded = !isPanelExpanded }
-                            )
-                        }
-
-                        Spacer(Modifier.height(6.dp))
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = when {
-                                    routeDistance != null -> formatDistanceTime(routeDistance, routeDuration)
-                                    isLoadingRoute -> "Строим маршрут…"
-                                    straightDistance != null -> formatDistance(straightDistance.toFloat())
-                                    else -> "Определение расстояния…"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            if (detourRatio > 0f || routeNote != null || alternativesUsed > 1) {
-                                Spacer(Modifier.width(6.dp))
-                                StatusIcon(
-                                    icon = if (detourRatio > 0f || routeNote != null) {
-                                        Icons.Default.ReportProblem
-                                    } else {
-                                        Icons.Default.Info
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = when {
+                                        routeDistance != null -> formatRouteInfo(routeDistance, routeDuration, routeMode)
+                                        isLoadingRoute -> "Строим маршрут..."
+                                        straightDistance != null -> formatDistance(straightDistance.toFloat())
+                                        else -> "Определение расстояния..."
                                     },
-                                    label = "Диагностика маршрута",
-                                    container = if (detourRatio > 0f || routeNote != null) {
-                                        scheme.errorContainer
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isPanelExpanded) {
+                                        val node = target
+                                        if (node?.latitude != null && node.longitude != null) {
+                                            "%.6f, %.6f".format(Locale.US, node.latitude, node.longitude)
+                                        } else modeLabel
                                     } else {
-                                        scheme.surfaceVariant
+                                        (if (transportMode == "car") "на машине" else "пешком") + " · " + modeLabel
                                     },
-                                    content = if (detourRatio > 0f || routeNote != null) {
-                                        scheme.onErrorContainer
-                                    } else {
-                                        scheme.onSurfaceVariant
-                                    },
-                                    onClick = {
-                                        scope.launch { snackbarHostState.showSnackbar(diagnosticMessage) }
-                                    }
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { isPanelExpanded = !isPanelExpanded },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    if (isPanelExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                                    contentDescription = if (isPanelExpanded) "Свернуть" else "Развернуть",
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
 
-                        if (isPanelExpanded) {
-                            GeoPhotoPreview(
-                                photoIds = photoIds,
-                                attachments = attachments,
-                                previewHeight = 168.dp,
-                                onIndexChanged = { previewIndex = it },
-                                onOpen = { index ->
-                                    viewerIndex = index
-                                    showPhotoViewer = true
-                                },
-                                onAdd = { showPhotoPicker = true },
-                                modifier = Modifier.fillMaxWidth()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            GeoModePill(
+                                offlineMap = isOfflineMode,
+                                offlineRouting = isOfflineRouting,
+                                mode = routeMode
                             )
 
-                            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                            Spacer(Modifier.weight(1f))
+
+                            IconButton(
+                                onClick = { routeRegenCounter++ },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "Перестроить маршрут",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        if (isPanelExpanded) {
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                itemsIndexed(photos, key = { _, photoId -> photoId }) { index, photoId ->
+                                    GeoPhotoStripTile(
+                                        attachmentId = photoId,
+                                        attachments = attachments,
+                                        onClick = {
+                                            previewIndex = index
+                                            showPhotoPreview = true
+                                        }
+                                    )
+                                }
+
+                                item {
+                                    GeoAddPhotoTile(onClick = { showPhotoPicker = true })
+                                }
+                            }
+
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
                             Column(
                                 Modifier
-                                    .heightIn(max = 150.dp)
+                                    .heightIn(max = 240.dp)
                                     .verticalScroll(rememberScrollState())
                             ) {
-                                val t = target
-                                if (t?.latitude != null && t.longitude != null) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                clipboard.setPrimaryClip(
-                                                    ClipData.newPlainText(
-                                                        "Координаты",
-                                                        "%.6f, %.6f".format(Locale.US, t.latitude, t.longitude)
-                                                    )
-                                                )
-                                                scope.launch { snackbarHostState.showSnackbar("Координаты скопированы") }
-                                            }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Транспорт:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+
+                                    FilterChip(
+                                        selected = transportMode == "foot",
+                                        onClick = { if (transportMode != "foot") transportMode = "foot" },
+                                        label = { Text("Пешком", style = MaterialTheme.typography.bodySmall) },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.DirectionsWalk, null, Modifier.size(16.dp))
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer
+                                        )
+                                    )
+
+                                    Spacer(Modifier.width(8.dp))
+
+                                    FilterChip(
+                                        selected = transportMode == "car",
+                                        onClick = { if (transportMode != "car") transportMode = "car" },
+                                        label = { Text("Машина", style = MaterialTheme.typography.bodySmall) },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.DirectionsCar, null, Modifier.size(16.dp))
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer
+                                        )
+                                    )
+                                }
+
+                                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        if (isOfflineMode) Icons.Default.CloudOff else Icons.Default.CloudDone,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = scheme.primary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = when {
+                                            isOfflineMode && isOfflineRouting -> "Оффлайн: карта + роутинг"
+                                            isOfflineMode -> "Оффлайн: карта, онлайн-роутинг"
+                                            isOfflineRouting -> "Онлайн-карта, оффлайн-роутинг"
+                                            else -> "Онлайн-режим"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = onOpenOfflineMaps,
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
-                                            Icons.Default.ContentCopy,
-                                            contentDescription = "Копировать координаты",
-                                            modifier = Modifier.size(14.dp),
-                                            tint = scheme.onSurfaceVariant
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "%.6f, %.6f".format(Locale.US, t.latitude, t.longitude),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant
+                                            Icons.Default.Settings,
+                                            contentDescription = "Карты",
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
 
-                                if (t != null && t.content.isNotBlank()) {
+                                val node = target
+                                if (node != null && node.content.isNotBlank()) {
                                     Spacer(Modifier.height(8.dp))
                                     Text(
-                                        t.content,
+                                        node.content,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = scheme.onSurfaceVariant
                                     )
                                 }
+
+                                Text(
+                                    "фото: ${photos.size} · линия: ${routePoints.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
                             }
-                        } else {
-                            GeoPhotoStrip(
-                                photoIds = photoIds,
-                                attachments = attachments,
-                                tileSize = 46.dp,
-                                onOpen = { index ->
-                                    viewerIndex = index
-                                    showPhotoViewer = true
-                                },
-                                onAdd = { showPhotoPicker = true },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                     }
                 }
@@ -1122,83 +1133,42 @@ fun GeoPointScreen(
                 PhotoPickerScreen(
                     nodes = nodes,
                     attachments = attachments,
-                    maxSelection = GeoPhotos.slotsLeft(photoIds),
-                    excludeIds = photoIds,
                     onBack = { showPhotoPicker = false },
-                    onPicked = { picked ->
+                    onPicked = { pickedIds ->
                         showPhotoPicker = false
                         scope.launch {
-                            persistPhotos((photoIds + picked).distinct().take(GeoPhotos.MAX))
-                            snackbarHostState.showSnackbar("Добавлено фото: ${picked.size}")
+                            withContext(Dispatchers.IO) {
+                                pickedIds.forEach { picked ->
+                                    nodes.addGeoPhoto(nodeId, picked)
+                                }
+                            }
+                            target = withContext(Dispatchers.IO) { nodes.getNode(nodeId) }
+                            snackbarHostState.showSnackbar("Добавлено фото: ${pickedIds.size}")
                         }
                     }
                 )
             }
         }
 
-        if (showPhotoViewer && photoIds.isNotEmpty()) {
-            PhotoViewerDialog(
-                photoIds = photoIds,
-                startIndex = viewerIndex,
+        if (showPhotoPreview && photos.isNotEmpty()) {
+            GeoPhotoPreview(
+                photos = photos,
+                startIndex = previewIndex,
                 title = target?.title ?: "Фото геоточки",
                 attachments = attachments,
-                onDismiss = { showPhotoViewer = false },
-                onRemove = { id ->
-                    scope.launch {
-                        val updated = photoIds - id
-                        persistPhotos(updated)
-                        if (updated.isEmpty()) showPhotoViewer = false
-                    }
-                },
+                onDismiss = { showPhotoPreview = false },
                 onAdd = {
-                    showPhotoViewer = false
+                    showPhotoPreview = false
                     showPhotoPicker = true
-                }
+                },
+                onRemove = { removedId -> removePhoto(removedId) }
             )
         }
     }
 }
 
-private fun formatDistanceTime(distance: Double?, duration: Double?): String {
-    val dist = distance ?: return "—"
-    val total = Math.round(dist).toLong()
-    val distStr = if (total < 1000) "$total м" else formatKmMeters(total)
-    val minutes = duration?.let { (it / 60).toInt() }
-
-    return when {
-        minutes == null -> distStr
-        minutes < 1 -> "$distStr • <1 мин"
-        else -> "$distStr • $minutes мин"
-    }
-}
-
 @Composable
-private fun StatusIcon(
-    icon: ImageVector,
-    label: String,
-    container: Color,
-    content: Color,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(container)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            modifier = Modifier.size(18.dp),
-            tint = content
-        )
-    }
-}
-
-@Composable
-private fun CompassRose(roseSize: Dp, azimuth: Float) {
+private fun GeoCompassRose(roseSize: Dp, azimuth: Float) {
     val scheme = MaterialTheme.colorScheme
 
     Box(
@@ -1207,33 +1177,145 @@ private fun CompassRose(roseSize: Dp, azimuth: Float) {
     ) {
         Text(
             "N",
-            Modifier.align(Alignment.TopCenter).padding(top = 1.dp),
+            Modifier.align(Alignment.TopCenter).padding(top = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.error
         )
         Text(
             "S",
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp),
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer
         )
         Text(
             "E",
-            Modifier.align(Alignment.CenterEnd).padding(end = 2.dp),
+            Modifier.align(Alignment.CenterEnd).padding(end = 3.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer
         )
         Text(
             "W",
-            Modifier.align(Alignment.CenterStart).padding(start = 2.dp),
+            Modifier.align(Alignment.CenterStart).padding(start = 3.dp),
             style = MaterialTheme.typography.labelSmall,
             color = scheme.onPrimaryContainer
         )
         Icon(
             Icons.Default.Navigation,
             contentDescription = null,
-            modifier = Modifier.size(14.dp).rotate(azimuth),
+            modifier = Modifier.size(16.dp).rotate(azimuth),
             tint = scheme.onPrimaryContainer
         )
     }
+}
+
+@Composable
+private fun GeoPhotoStripTile(
+    attachmentId: String,
+    attachments: AttachmentStore,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val thumb = rememberAttachmentThumbnail(attachmentId, attachments, 128)
+
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(scheme.surfaceVariant)
+            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb.asImageBitmap(),
+                contentDescription = "Открыть фото",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        }
+    }
+}
+
+@Composable
+private fun GeoAddPhotoTile(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(scheme.surfaceVariant.copy(alpha = 0.45f))
+            .geoDashedOutline(scheme.outlineVariant, 14.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Default.AddPhotoAlternate,
+            contentDescription = "Добавить фото",
+            modifier = Modifier.size(20.dp),
+            tint = scheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun GeoModePill(offlineMap: Boolean, offlineRouting: Boolean, mode: String) {
+    val scheme = MaterialTheme.colorScheme
+
+    val fullyOffline = offlineMap && offlineRouting
+    val container = when {
+        mode == "direct" -> scheme.tertiaryContainer
+        fullyOffline -> scheme.secondaryContainer
+        else -> scheme.surfaceVariant
+    }
+    val content = when {
+        mode == "direct" -> scheme.onTertiaryContainer
+        fullyOffline -> scheme.onSecondaryContainer
+        else -> scheme.onSurfaceVariant
+    }
+
+    Surface(shape = RoundedCornerShape(12.dp), color = container) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (offlineMap) Icons.Default.CloudOff else Icons.Default.CloudDone,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = content
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = when {
+                    mode == "direct" -> "по прямой"
+                    fullyOffline -> "оффлайн"
+                    offlineMap -> "карта оффлайн"
+                    offlineRouting -> "роутинг оффлайн"
+                    else -> "онлайн"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = content
+            )
+        }
+    }
+}
+
+private fun Modifier.geoDashedOutline(color: Color, radius: Dp): Modifier = drawBehind {
+    val stroke = 1.5.dp.toPx()
+    val inset = stroke / 2f
+
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(radius.toPx()),
+        style = Stroke(
+            width = stroke,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)
+        )
+    )
 }

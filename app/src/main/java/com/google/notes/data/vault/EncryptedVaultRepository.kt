@@ -51,34 +51,12 @@ internal class EncryptedVaultRepository(
         title: String,
         latitude: Double,
         longitude: Double,
-        description: String
-    ): Long {
-        val id = delegate.createGeoPoint(parentId, title, latitude, longitude, description)
-        persist()
-        return id
-    }
-
-    override suspend fun createGeoPoint(
-        parentId: Long,
-        title: String,
-        latitude: Double,
-        longitude: Double,
         description: String,
         attachmentId: String?
     ): Long {
         val id = delegate.createGeoPoint(parentId, title, latitude, longitude, description, attachmentId)
         persist()
         return id
-    }
-
-    override suspend fun setAttachment(
-        id: Long,
-        attachmentId: String?,
-        mimeType: String?,
-        sizeBytes: Long
-    ) {
-        delegate.setAttachment(id, attachmentId, mimeType, sizeBytes)
-        persist()
     }
 
     override suspend fun updateTitle(id: Long, title: String) {
@@ -99,6 +77,26 @@ internal class EncryptedVaultRepository(
         description: String
     ) {
         delegate.updateGeoPoint(id, title, latitude, longitude, description)
+        persist()
+    }
+
+    override suspend fun setAttachment(
+        id: Long,
+        attachmentId: String?,
+        mimeType: String?,
+        sizeBytes: Long
+    ) {
+        delegate.setAttachment(id, attachmentId, mimeType, sizeBytes)
+        persist()
+    }
+
+    override suspend fun addGeoPhoto(id: Long, attachmentId: String) {
+        delegate.addGeoPhoto(id, attachmentId)
+        persist()
+    }
+
+    override suspend fun removeGeoPhoto(id: Long, attachmentId: String) {
+        delegate.removeGeoPhoto(id, attachmentId)
         persist()
     }
 

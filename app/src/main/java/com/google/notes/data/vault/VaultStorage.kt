@@ -216,6 +216,9 @@ internal object VaultJson {
         val array = JSONArray()
 
         nodes.forEach { node ->
+            val photos = JSONArray()
+            node.photoIds.forEach { photos.put(it) }
+
             array.put(
                 JSONObject()
                     .put("id", node.id)
@@ -231,6 +234,7 @@ internal object VaultJson {
                     .put("attachment", node.attachmentId ?: JSONObject.NULL)
                     .put("lat", node.latitude ?: JSONObject.NULL)
                     .put("lon", node.longitude ?: JSONObject.NULL)
+                    .put("photos", photos)
             )
         }
 
@@ -244,6 +248,17 @@ internal object VaultJson {
         for (i in 0 until array.length()) {
             val obj = array.getJSONObject(i)
 
+            val attachment = obj.optString("attachment").takeIf { it.isNotEmpty() && it != "null" }
+
+            val photos = mutableListOf<String>()
+            obj.optJSONArray("photos")?.let { arr ->
+                for (p in 0 until arr.length()) {
+                    val value = arr.optString(p)
+                    if (value.isNotEmpty() && value != "null") photos.add(value)
+                }
+            }
+            if (photos.isEmpty() && attachment != null) photos.add(attachment)
+
             result.add(
                 NoteNode(
                     id = obj.getLong("id"),
@@ -254,11 +269,12 @@ internal object VaultJson {
                     sortOrder = obj.getLong("sortOrder"),
                     createdAt = obj.getLong("createdAt"),
                     updatedAt = obj.getLong("updatedAt"),
-                    mimeType = obj.optString("mime").takeIf { it.isNotEmpty() },
+                    mimeType = obj.optString("mime").takeIf { it.isNotEmpty() && it != "null" },
                     sizeBytes = obj.optLong("size", 0L),
-                    attachmentId = obj.optString("attachment").takeIf { it.isNotEmpty() },
+                    attachmentId = attachment,
                     latitude = if (obj.has("lat") && !obj.isNull("lat")) obj.getDouble("lat") else null,
-                    longitude = if (obj.has("lon") && !obj.isNull("lon")) obj.getDouble("lon") else null
+                    longitude = if (obj.has("lon") && !obj.isNull("lon")) obj.getDouble("lon") else null,
+                    photoIds = photos
                 )
             )
         }

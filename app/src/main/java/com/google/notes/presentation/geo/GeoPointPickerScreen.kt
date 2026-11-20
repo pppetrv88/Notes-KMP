@@ -7,6 +7,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
@@ -45,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +63,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,16 +73,15 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
-import com.google.notes.domain.model.GeoPhotos
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.presentation.picker.PhotoPickerScreen
-import com.google.notes.presentation.viewer.PhotoViewerDialog
+import com.google.notes.presentation.viewer.rememberAttachmentThumbnail
 import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-private enum class InputMode { MAP, MANUAL }
+private enum class PickerInputMode { MAP, MANUAL }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,7 +97,7 @@ fun GeoPointPickerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scheme = MaterialTheme.colorScheme
 
-    var inputMode by remember { mutableStateOf(InputMode.MAP) }
+    var inputMode by remember { mutableStateOf(PickerInputMode.MAP) }
     var selectedLat by remember { mutableStateOf<Double?>(null) }
     var selectedLon by remember { mutableStateOf<Double?>(null) }
     var cameraRequest by remember { mutableIntStateOf(0) }
@@ -97,16 +106,14 @@ fun GeoPointPickerScreen(
     var manualCoordsText by remember { mutableStateOf("") }
     var manualError by remember { mutableStateOf<String?>(null) }
     var isLocating by remember { mutableStateOf(false) }
-
-    var photoIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var photoAttachmentId by remember { mutableStateOf<String?>(null) }
     var showPhotoPicker by remember { mutableStateOf(false) }
-    var showPhotoViewer by remember { mutableStateOf(false) }
-    var viewerIndex by remember { mutableIntStateOf(0) }
+    var showPhotoPreview by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                    PackageManager.PERMISSION_GRANTED
+                PackageManager.PERMISSION_GRANTED
         )
     }
 
@@ -114,11 +121,12 @@ fun GeoPointPickerScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result -> hasLocationPermission = result.values.any { it } }
 
+    val photoThumb = rememberAttachmentThumbnail(photoAttachmentId, attachments, 256)
+
     LaunchedEffect(inputMode, selectedLat, selectedLon) {
         val lat = selectedLat
         val lon = selectedLon
-
-        if (inputMode == InputMode.MANUAL && lat != null && lon != null) {
+        if (inputMode == PickerInputMode.MANUAL && lat != null && lon != null) {
             manualCoordsText = "%.6f, %.6f".format(Locale.US, lat, lon)
         }
     }
@@ -189,7 +197,6 @@ fun GeoPointPickerScreen(
         clipboard.setPrimaryClip(
             ClipData.newPlainText("Координаты", "%.6f, %.6f".format(Locale.US, lat, lon))
         )
-
         scope.launch { snackbarHostState.showSnackbar("Координаты скопированы") }
     }
 
@@ -197,8 +204,7 @@ fun GeoPointPickerScreen(
         val lat = selectedLat ?: return
         val lon = selectedLon ?: return
         val name = title.trim().ifEmpty { "%.6f, %.6f".format(Locale.US, lat, lon) }
-
-        onConfirm(name, lat, lon, description.trim(), GeoPhotos.encode(photoIds))
+        onConfirm(name, lat, lon, description.trim(), photoAttachmentId)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -241,8 +247,8 @@ fun GeoPointPickerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
-                        selected = inputMode == InputMode.MAP,
-                        onClick = { inputMode = InputMode.MAP },
+                        selected = inputMode == PickerInputMode.MAP,
+                        onClick = { inputMode = PickerInputMode.MAP },
                         label = { Text("Карта") },
                         leadingIcon = {
                             Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -250,8 +256,8 @@ fun GeoPointPickerScreen(
                     )
 
                     FilterChip(
-                        selected = inputMode == InputMode.MANUAL,
-                        onClick = { inputMode = InputMode.MANUAL },
+                        selected = inputMode == PickerInputMode.MANUAL,
+                        onClick = { inputMode = PickerInputMode.MANUAL },
                         label = { Text("Вручную") },
                         leadingIcon = {
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -259,7 +265,7 @@ fun GeoPointPickerScreen(
                     )
                 }
 
-                if (inputMode == InputMode.MAP) {
+                if (inputMode == PickerInputMode.MAP) {
                     Box(modifier = Modifier.weight(1f)) {
                         GeoMapView(
                             latitude = selectedLat,
@@ -301,6 +307,9 @@ fun GeoPointPickerScreen(
                             },
                             label = { Text("Координаты") },
                             placeholder = { Text("55.7558, 37.6173") },
+                            supportingText = {
+                                Text("55.7558, 37.6173 · 55,7558, 37,6173 · DMS · ссылка на карту")
+                            },
                             isError = manualError != null,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -325,7 +334,7 @@ fun GeoPointPickerScreen(
                                 onClick = { requestLocation() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.MyLocation, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("GPS")
                             }
@@ -334,7 +343,7 @@ fun GeoPointPickerScreen(
                                 onClick = { pasteFromClipboard() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Вставить")
                             }
@@ -345,7 +354,6 @@ fun GeoPointPickerScreen(
                         Button(
                             onClick = {
                                 val parsed = CoordinateParser.parse(manualCoordsText)
-
                                 if (parsed == null) {
                                     manualError = "Не удалось распознать координаты"
                                 } else {
@@ -362,7 +370,7 @@ fun GeoPointPickerScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     color = scheme.surface,
                     tonalElevation = 6.dp,
                     shadowElevation = 6.dp
@@ -373,44 +381,57 @@ fun GeoPointPickerScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.MyLocation,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = if (selectedLat == null) scheme.onSurfaceVariant else scheme.primary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = selectedLat?.let { lat ->
-                                    selectedLon?.let { lon -> "%.6f, %.6f".format(Locale.US, lat, lon) }
-                                } ?: "Точка не выбрана",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (selectedLat == null) scheme.onSurfaceVariant else scheme.primary
-                            )
-                        }
+                        Text(
+                            text = selectedLat?.let { lat ->
+                                selectedLon?.let { lon -> "%.6f, %.6f".format(Locale.US, lat, lon) }
+                            } ?: "Точка не выбрана",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (selectedLat == null) scheme.onSurfaceVariant else scheme.primary
+                        )
 
                         Spacer(Modifier.height(12.dp))
 
-                        GeoPhotoStrip(
-                            photoIds = photoIds,
-                            attachments = attachments,
-                            tileSize = 56.dp,
-                            onOpen = { index ->
-                                viewerIndex = index
-                                showPhotoViewer = true
-                            },
-                            onAdd = { showPhotoPicker = true },
-                            onRemove = { id -> photoIds = photoIds - id },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PickerPhotoTile(
+                                attachmentId = photoAttachmentId,
+                                attachments = attachments,
+                                onOpen = { showPhotoPreview = true },
+                                onAdd = { showPhotoPicker = true }
+                            )
+
+                            Spacer(Modifier.width(12.dp))
+
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = if (photoAttachmentId == null) "Фото не выбрано" else "Фото прикреплено",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                                if (photoAttachmentId != null) {
+                                    TextButton(onClick = { photoAttachmentId = null }) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = scheme.error
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Убрать", color = scheme.error)
+                                    }
+                                } else {
+                                    TextButton(onClick = { showPhotoPicker = true }) {
+                                        Text("Выбрать фото")
+                                    }
+                                }
+                            }
+                        }
 
                         Spacer(Modifier.height(12.dp))
 
                         OutlinedTextField(
                             value = title,
                             onValueChange = { title = it },
-                            label = { Text("Название") },
+                            label = { Text("Название (необязательно)") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -420,7 +441,7 @@ fun GeoPointPickerScreen(
                         OutlinedTextField(
                             value = description,
                             onValueChange = { description = it },
-                            label = { Text("Описание") },
+                            label = { Text("Описание (необязательно)") },
                             modifier = Modifier.fillMaxWidth(),
                             maxLines = 3
                         )
@@ -447,34 +468,121 @@ fun GeoPointPickerScreen(
                 PhotoPickerScreen(
                     nodes = nodes,
                     attachments = attachments,
-                    maxSelection = GeoPhotos.slotsLeft(photoIds),
-                    excludeIds = photoIds,
                     onBack = { showPhotoPicker = false },
-                    onPicked = { picked ->
-                        photoIds = (photoIds + picked).distinct().take(GeoPhotos.MAX)
+                    onPicked = { pickedIds ->
+                        photoAttachmentId = pickedIds.firstOrNull()
                         showPhotoPicker = false
-                        scope.launch { snackbarHostState.showSnackbar("Добавлено фото: ${picked.size}") }
                     }
                 )
             }
         }
 
-        if (showPhotoViewer && photoIds.isNotEmpty()) {
-            PhotoViewerDialog(
-                photoIds = photoIds,
-                startIndex = viewerIndex,
+        val previewId = photoAttachmentId
+        if (showPhotoPreview && previewId != null) {
+            GeoPhotoPreview(
+                attachmentId = previewId,
                 title = title.ifBlank { "Фото геоточки" },
                 attachments = attachments,
-                onDismiss = { showPhotoViewer = false },
-                onRemove = { id ->
-                    photoIds = photoIds - id
-                    if (photoIds.isEmpty()) showPhotoViewer = false
-                },
+                onDismiss = { showPhotoPreview = false },
                 onAdd = {
-                    showPhotoViewer = false
+                    showPhotoPreview = false
                     showPhotoPicker = true
+                },
+                onRemove = {
+                    photoAttachmentId = null
+                    showPhotoPreview = false
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun PickerPhotoTile(
+    attachmentId: String?,
+    attachments: AttachmentStore,
+    onOpen: () -> Unit,
+    onAdd: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val thumb = rememberAttachmentThumbnail(attachmentId, attachments, 160)
+
+    if (attachmentId == null) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surfaceVariant.copy(alpha = 0.5f))
+                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(16.dp))
+                .clickable(onClick = onAdd),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.AddPhotoAlternate,
+                contentDescription = "Добавить фото",
+                modifier = Modifier.size(24.dp),
+                tint = scheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .size(64.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surfaceVariant)
+            .border(1.dp, scheme.outlineVariant, RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpen),
+        contentAlignment = Alignment.Center
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb.asImageBitmap(),
+                contentDescription = "Открыть фото",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+    }
+}
+
+/** Совместимость со старыми вызовами. */
+@Composable
+internal fun PhotoSection(
+    attachmentId: String?,
+    attachments: AttachmentStore,
+    onAdd: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        PickerPhotoTile(
+            attachmentId = attachmentId,
+            attachments = attachments,
+            onOpen = onAdd,
+            onAdd = onAdd
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            TextButton(onClick = onAdd) {
+                Text(if (attachmentId == null) "Добавить фото" else "Заменить фото")
+            }
+            if (attachmentId != null) {
+                TextButton(onClick = onRemove) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = scheme.error
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Убрать", color = scheme.error)
+                }
+            }
         }
     }
 }

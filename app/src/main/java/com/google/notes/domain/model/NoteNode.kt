@@ -20,7 +20,8 @@ data class NoteNode(
     val sizeBytes: Long = 0L,
     val attachmentId: String? = null,
     val latitude: Double? = null,
-    val longitude: Double? = null
+    val longitude: Double? = null,
+    val photoIds: List<String> = emptyList()
 ) {
     companion object {
         const val ROOT_ID = 0L
