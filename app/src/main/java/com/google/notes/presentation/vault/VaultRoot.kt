@@ -251,14 +251,16 @@ private fun VaultNavHost(
                 onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) }
             )
         }
-
-        is VaultRoute.Settings -> {
+        
+      is VaultRoute.Settings -> {
             SettingsScreen(
                 onBack = { backStack.removeLast() },
                 onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) },
                 onOpenContainers = if (graph.isMainStorage) {
                     { backStack.add(VaultRoute.Containers) }
-                } else null
+                } else null,
+                isMainStorage = graph.isMainStorage,
+                showOfflineMaps = graph.capabilities.allowGeo
             )
         }
 

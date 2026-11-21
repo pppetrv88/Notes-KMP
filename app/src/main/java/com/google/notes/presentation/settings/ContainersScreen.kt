@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.google.notes.data.container.ContainerCapabilities
 import com.google.notes.data.container.ContainerDescriptor
 import com.google.notes.data.container.ContainerRegistry
+import com.google.notes.data.vault.VaultManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,6 +97,7 @@ fun ContainersScreen(
     val scheme = MaterialTheme.colorScheme
     val snackbarHostState = remember { SnackbarHostState() }
     val registry = remember { ContainerRegistry(context) }
+    val manager = remember { VaultManager(context) }
     val defaultDir = remember { registry.defaultDir().absolutePath }
     val draft = remember { CreateDraft(defaultDir) }
 
@@ -257,6 +259,18 @@ fun ContainersScreen(
                 showCreate = false
                 busy = true
                 scope.launch {
+                    // Проверяем, не используется ли PIN другим хранилищем
+                    val pinFree = withContext(Dispatchers.IO) {
+                        manager.isPinAvailable(draft.pin)
+                    }
+
+                    if (!pinFree) {
+                        busy = false
+                        showCreate = true
+                        snackbarHostState.showSnackbar("Этот PIN уже используется другим хранилищем")
+                        return@launch
+                    }
+
                     val result = withContext(Dispatchers.IO) {
                         registry.create(
                             label = draft.label,
@@ -290,6 +304,17 @@ fun ContainersScreen(
                 pendingFile = null
                 busy = true
                 scope.launch {
+                    // Проверяем, не используется ли PIN другим хранилищем
+                    val pinFree = withContext(Dispatchers.IO) {
+                        manager.isPinAvailable(pin)
+                    }
+
+                    if (!pinFree) {
+                        busy = false
+                        snackbarHostState.showSnackbar("Этот PIN уже используется другим хранилищем")
+                        return@launch
+                    }
+
                     val result = withContext(Dispatchers.IO) { registry.attach(attachFile, pin, label) }
                     busy = false
                     result
