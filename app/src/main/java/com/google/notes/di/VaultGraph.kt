@@ -2,6 +2,7 @@ package com.google.notes.di
 
 import android.content.Context
 import android.os.Environment
+import com.google.notes.data.container.ContainerCapabilities
 import com.google.notes.data.picker.FilePickerSource
 import com.google.notes.data.picker.MediaPickerSource
 import com.google.notes.data.vault.VaultBundle
@@ -35,6 +36,10 @@ class VaultGraph(
     val nodes: NodesRepository = bundle.repository
     val attachments: AttachmentStore = bundle.attachments
     val appPreferences: AppPreferences = AppPreferences(context)
+
+    val capabilities: ContainerCapabilities = bundle.capabilities
+    val isMainStorage: Boolean = bundle.isMain
+    val storageLabel: String = bundle.label
 
     private val observeChildren = ObserveChildren(nodes)
     private val observeAllNodes = ObserveAllNodes(nodes)

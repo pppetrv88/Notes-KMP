@@ -119,6 +119,7 @@ import com.google.notes.domain.model.SearchHit
 import com.google.notes.domain.model.TextSegment
 import com.google.notes.presentation.components.ExpandableFab
 import com.google.notes.presentation.components.ExpandableFabItem
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -135,7 +136,8 @@ fun BrowserScreen(
     onBack: (() -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null,
     extraFabItems: List<ExpandableFabItem> = emptyList(),
-    snackbarHostState: SnackbarHostState? = null
+    snackbarHostState: SnackbarHostState? = null,
+    allowNotes: Boolean = true
 ) {
     val state by presenter.state.collectAsState()
     val listState = rememberLazyListState()
@@ -156,8 +158,9 @@ fun BrowserScreen(
         canDropInto = presenter::canDropInto
     )
 
-    val fabItems = remember(presenter, extraFabItems) {
+    val fabItems = remember(presenter, extraFabItems, allowNotes) {
         createMenuItems(
+            allowNotes = allowNotes,
             onCreateFolder = { showFolderDialog = true },
             onCreateNote = presenter::onCreateNote
         ) + extraFabItems
@@ -256,7 +259,12 @@ fun BrowserScreen(
                         SearchField(
                             query = state.query,
                             onQueryChange = presenter::onQueryChange,
-                            focusRequester = searchFocusRequester
+                            focusRequester = searchFocusRequester,
+                            placeholder = if (allowNotes) {
+                                "Поиск по заметкам и папкам"
+                            } else {
+                                "Поиск по файлам и папкам"
+                            }
                         )
                     } else {
                         Column {
@@ -392,7 +400,8 @@ fun BrowserScreen(
                             hits = state.searchResults,
                             listState = searchListState,
                             onOpenFolder = onOpenFolder,
-                            onOpenNote = onOpenNote
+                            onOpenNote = onOpenNote,
+                            allowNotes = allowNotes
                         )
                     } else {
                         when {
@@ -417,6 +426,7 @@ fun BrowserScreen(
                             displayNodes.isEmpty() -> {
                                 EmptyState(
                                     reorderMode = state.reorderMode,
+                                    allowNotes = allowNotes,
                                     modifier = Modifier.align(Alignment.Center)
                                 )
                             }
@@ -552,6 +562,7 @@ private fun SearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     focusRequester: FocusRequester,
+    placeholder: String,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -572,7 +583,7 @@ private fun SearchField(
             Box {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Поиск по заметкам и папкам",
+                        text = placeholder,
                         style = MaterialTheme.typography.bodyLarge,
                         color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
                         maxLines = 1,
@@ -593,6 +604,7 @@ private fun SearchResults(
     listState: androidx.compose.foundation.lazy.LazyListState,
     onOpenFolder: (Long) -> Unit,
     onOpenNote: (Long) -> Unit,
+    allowNotes: Boolean,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -603,7 +615,11 @@ private fun SearchResults(
                 SearchPlaceholder(
                     icon = Icons.Default.Search,
                     title = "Что ищем?",
-                    subtitle = "Поиск по именам папок, заголовкам и тексту заметок",
+                    subtitle = if (allowNotes) {
+                        "Поиск по именам папок, заголовкам и тексту заметок"
+                    } else {
+                        "Поиск по именам папок и файлов"
+                    },
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
@@ -831,7 +847,11 @@ private fun nodeKindLabel(node: NoteNode): String = when (node.type) {
     NodeType.GEO_POINT -> {
         val lat = node.latitude
         val lon = node.longitude
-        if (lat != null && lon != null) "%.4f, %.4f".format(lat, lon) else "Геоточка"
+        if (lat != null && lon != null) {
+            "%.4f, %.4f".format(Locale.US, lat, lon)
+        } else {
+            "Геоточка"
+        }
     }
 }
 
@@ -1099,7 +1119,7 @@ private fun DragGhostCard(
                 Icon(
                     imageVector = if (armed) Icons.Default.FolderOpen else nodeIcon(node),
                     contentDescription = null,
-                    tint = if (armed) scheme.onPrimary else scheme.onSecondaryContainer
+                    tint = if (armed) scheme.primary else scheme.onSecondaryContainer
                 )
             }
 
@@ -1129,6 +1149,7 @@ private fun DragGhostCard(
 @Composable
 private fun EmptyState(
     reorderMode: Boolean,
+    allowNotes: Boolean,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1162,10 +1183,10 @@ private fun EmptyState(
         Spacer(Modifier.height(6.dp))
 
         Text(
-            text = if (reorderMode) {
-                "Добавьте элементы, чтобы менять их порядок"
-            } else {
-                "Нажмите + и создайте папку или заметку"
+            text = when {
+                reorderMode -> "Добавьте элементы, чтобы менять их порядок"
+                allowNotes -> "Нажмите + и создайте папку или заметку"
+                else -> "Нажмите + и создайте папку или добавьте файлы"
             },
             style = MaterialTheme.typography.bodyMedium,
             color = scheme.onSurfaceVariant
@@ -1204,21 +1225,27 @@ private fun itemsLabel(count: Int): String {
 }
 
 private fun createMenuItems(
+    allowNotes: Boolean,
     onCreateFolder: () -> Unit,
     onCreateNote: () -> Unit
-): List<ExpandableFabItem> {
-    return listOf(
+): List<ExpandableFabItem> = buildList {
+    add(
         ExpandableFabItem(
             label = "Папка",
             icon = Icons.Default.Folder,
             onClick = onCreateFolder
-        ),
-        ExpandableFabItem(
-            label = "Текстовый файл",
-            icon = Icons.Default.Description,
-            onClick = onCreateNote
         )
     )
+
+    if (allowNotes) {
+        add(
+            ExpandableFabItem(
+                label = "Текстовый файл",
+                icon = Icons.Default.Description,
+                onClick = onCreateNote
+            )
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
