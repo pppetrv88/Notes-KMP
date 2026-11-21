@@ -14,13 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import com.google.notes.di.VaultGraph
 import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
@@ -31,6 +31,7 @@ import com.google.notes.presentation.geo.GeoPointPickerScreen
 import com.google.notes.presentation.geo.GeoPointScreen
 import com.google.notes.presentation.offline.OfflineMapsScreen
 import com.google.notes.presentation.picker.PickerScreen
+import com.google.notes.presentation.settings.ContainersScreen
 import com.google.notes.presentation.settings.SettingsScreen
 import com.google.notes.presentation.viewer.AttachmentScreen
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ private sealed interface VaultRoute {
     data object Settings : VaultRoute
 
     data object OfflineMaps : VaultRoute
+
+    data object Containers : VaultRoute
 }
 
 @Composable
@@ -73,7 +76,9 @@ fun VaultRoot(onExit: () -> Unit) {
         return
     }
 
-    VaultNavHost(graph = current, onExit = onExit)
+    key(current) {
+        VaultNavHost(graph = current, onExit = onExit)
+    }
 }
 
 @Composable
@@ -81,7 +86,6 @@ private fun VaultNavHost(
     graph: VaultGraph,
     onExit: () -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val backStack = remember {
@@ -109,24 +113,34 @@ private fun VaultNavHost(
                 graph.browserPresenter(current.folderId, scope)
             }
 
-            val extraItems = remember(current.folderId) {
-                listOf(
-                    ExpandableFabItem(
-                        label = "Фото и файлы",
-                        icon = Icons.Default.PhotoLibrary,
-                        onClick = { backStack.add(VaultRoute.Picker(current.folderId)) }
-                    ),
-                    ExpandableFabItem(
-                        label = "Геоточка",
-                        icon = Icons.Default.Place,
-                        onClick = { backStack.add(VaultRoute.GeoPicker(current.folderId)) }
-                    ),
-                    ExpandableFabItem(
-                        label = "Настройки",
-                        icon = Icons.Default.Settings,
-                        onClick = { backStack.add(VaultRoute.Settings) }
+            val extraItems = remember(current.folderId, graph.capabilities) {
+                buildList {
+                    add(
+                        ExpandableFabItem(
+                            label = "Фото и файлы",
+                            icon = Icons.Default.PhotoLibrary,
+                            onClick = { backStack.add(VaultRoute.Picker(current.folderId)) }
+                        )
                     )
-                )
+
+                    if (graph.capabilities.allowGeo) {
+                        add(
+                            ExpandableFabItem(
+                                label = "Геоточка",
+                                icon = Icons.Default.Place,
+                                onClick = { backStack.add(VaultRoute.GeoPicker(current.folderId)) }
+                            )
+                        )
+                    }
+
+                    add(
+                        ExpandableFabItem(
+                            label = "Настройки",
+                            icon = Icons.Default.Settings,
+                            onClick = { backStack.add(VaultRoute.Settings) }
+                        )
+                    )
+                }
             }
 
             BrowserScreen(
@@ -149,7 +163,8 @@ private fun VaultNavHost(
                     null
                 },
                 extraFabItems = extraItems,
-                snackbarHostState = snackbarHostState
+                snackbarHostState = snackbarHostState,
+                allowNotes = graph.capabilities.allowNotes
             )
         }
 
@@ -201,18 +216,27 @@ private fun VaultNavHost(
                 onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) },
                 onConfirm = { title, lat, lon, description, photoId ->
                     scope.launch {
-                        withContext(Dispatchers.IO) {
-                            graph.nodes.createGeoPoint(
-                                parentId = current.targetFolderId,
-                                title = title,
-                                latitude = lat,
-                                longitude = lon,
-                                description = description,
-                                attachmentId = photoId
-                            )
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                graph.nodes.createGeoPoint(
+                                    parentId = current.targetFolderId,
+                                    title = title,
+                                    latitude = lat,
+                                    longitude = lon,
+                                    description = description,
+                                    attachmentId = photoId
+                                )
+                            }
                         }
-                        pendingMessage = "Геоточка сохранена"
-                        backStack.removeLast()
+
+                        result
+                            .onSuccess {
+                                pendingMessage = "Геоточка сохранена"
+                                backStack.removeLast()
+                            }
+                            .onFailure {
+                                pendingMessage = it.message ?: "Не удалось сохранить геоточку"
+                            }
                     }
                 }
             )
@@ -231,13 +255,23 @@ private fun VaultNavHost(
         is VaultRoute.Settings -> {
             SettingsScreen(
                 onBack = { backStack.removeLast() },
-                onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) }
+                onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) },
+                onOpenContainers = if (graph.isMainStorage) {
+                    { backStack.add(VaultRoute.Containers) }
+                } else null
+            )
+        }
+
+        is VaultRoute.Containers -> {
+            ContainersScreen(
+                isMainStorage = graph.isMainStorage,
+                onBack = { backStack.removeLast() }
             )
         }
 
         is VaultRoute.OfflineMaps -> {
             OfflineMapsScreen(
-                onBack = { backStack.removeLast() },
+                onBack = { backStack.removeLast() }
             )
         }
     }

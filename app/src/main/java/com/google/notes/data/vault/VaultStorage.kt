@@ -3,6 +3,12 @@ package com.google.notes.data.vault
 import android.content.Context
 import android.os.Build
 import android.util.Base64
+import com.google.notes.data.container.ContainerAttachmentStore
+import com.google.notes.data.container.ContainerCapabilities
+import com.google.notes.data.container.ContainerDescriptor
+import com.google.notes.data.container.ContainerNodesRepository
+import com.google.notes.data.container.ContainerRegistry
+import com.google.notes.data.container.NotesContainer
 import com.google.notes.data.repository.InMemoryNodesRepository
 import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
@@ -26,21 +32,26 @@ class VaultInvalidPinException : Exception()
 
 class VaultBundle(
     val repository: NodesRepository,
-    val attachments: AttachmentStore
+    val attachments: AttachmentStore,
+    val capabilities: ContainerCapabilities = ContainerCapabilities.FULL,
+    val isMain: Boolean = true,
+    val label: String = "Основное хранилище",
+    val container: NotesContainer? = null
 )
 
 class VaultManager(
     context: Context
 ) {
 
-    private val dir = File(context.filesDir, "vault")
+    private val appContext = context.applicationContext
+    private val dir = File(appContext.filesDir, "vault")
     private val blobDir = File(dir, "blob")
     private val configFile = File(dir, "config.json")
     private val dataFile = File(dir, "nodes.enc")
 
-    fun isConfigured(): Boolean {
-        return configFile.exists()
-    }
+    val containers = ContainerRegistry(appContext)
+
+    fun isConfigured(): Boolean = configFile.exists()
 
     suspend fun setup(pin: String): VaultBundle = withContext(Dispatchers.IO) {
         require(pin.length >= 4) { "PIN слишком короткий" }
@@ -91,6 +102,45 @@ class VaultManager(
         bundle(crypto)
     }
 
+    suspend fun openContainer(id: String, pin: String): VaultBundle = withContext(Dispatchers.IO) {
+        val descriptor = containers.find(id) ?: error("Контейнер не найден")
+        openContainer(descriptor, pin)
+    }
+
+    suspend fun openContainer(
+        descriptor: ContainerDescriptor,
+        pin: String
+    ): VaultBundle = withContext(Dispatchers.IO) {
+        val container = NotesContainer(descriptor.file)
+        check(container.exists()) { "Файл контейнера недоступен: ${descriptor.file.name}" }
+
+        try {
+            container.open(pin)
+        } catch (e: GeneralSecurityException) {
+            throw VaultInvalidPinException()
+        } catch (e: Exception) {
+            if (e.message?.contains("tag", ignoreCase = true) == true) {
+                throw VaultInvalidPinException()
+            }
+            throw e
+        }
+
+        val repository = ContainerNodesRepository.load(container, descriptor.capabilities)
+
+        VaultBundle(
+            repository = repository,
+            attachments = ContainerAttachmentStore(container),
+            capabilities = descriptor.capabilities,
+            isMain = false,
+            label = descriptor.label,
+            container = container
+        )
+    }
+
+    fun close(bundle: VaultBundle) {
+        bundle.container?.lock()
+    }
+
     private suspend fun bundle(crypto: VaultCrypto): VaultBundle {
         val nodes = if (dataFile.exists()) {
             val payload = VaultPayload.fromJson(JSONObject(dataFile.readText()))
@@ -104,7 +154,10 @@ class VaultManager(
 
         return VaultBundle(
             repository = EncryptedVaultRepository(delegate, crypto, dataFile),
-            attachments = EncryptedAttachmentStore(blobDir, crypto)
+            attachments = EncryptedAttachmentStore(blobDir, crypto),
+            capabilities = ContainerCapabilities.FULL,
+            isMain = true,
+            label = "Основное хранилище"
         )
     }
 

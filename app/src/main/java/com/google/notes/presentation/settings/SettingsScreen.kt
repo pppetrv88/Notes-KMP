@@ -15,8 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.notes.utils.AppPreferences
@@ -45,8 +47,9 @@ import com.google.notes.utils.OriginalFileAction
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
-    onOpenOfflineMaps: () -> Unit) {
-
+    onOpenOfflineMaps: () -> Unit,
+    onOpenContainers: (() -> Unit)? = null
+) {
     val context = LocalContext.current
 
     val appPreferences = remember { AppPreferences(context) }
@@ -87,6 +90,18 @@ fun SettingsScreen(
                     description = "Управление загрузкой регионов и графов маршрутов",
                     onClick = onOpenOfflineMaps
                 )
+            }
+
+            if (onOpenContainers != null) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    SettingsItem(
+                        icon = Icons.Default.Storage,
+                        title = "Крипто-контейнеры",
+                        description = "Создание, подключение и возможности переносимых контейнеров",
+                        onClick = onOpenContainers
+                    )
+                }
             }
 
             item {
@@ -130,13 +145,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
-
-
-            // Здесь в будущем можно добавить другие настройки:
-            // - Смена PIN
-            // - Резервное копирование
-            // - О приложении
         }
     }
 
@@ -155,7 +163,7 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     description: String,
     onClick: () -> Unit
@@ -180,9 +188,9 @@ private fun SettingsItem(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
-            
+
             Spacer(Modifier.width(16.dp))
-            
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -195,7 +203,7 @@ private fun SettingsItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            
+
             Icon(
                 imageVector = Icons.Default.ChevronRight,
                 contentDescription = null,
