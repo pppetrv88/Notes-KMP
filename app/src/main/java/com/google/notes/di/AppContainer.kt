@@ -1,7 +1,8 @@
 package com.google.notes.di
 
 import android.content.Context
-import com.google.notes.data.repository.InMemoryNodesRepository
+import com.google.notes.data.notebook.NotebookStorage
+import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.domain.usecase.CreateFolder
 import com.google.notes.domain.usecase.CreateNote
@@ -22,34 +23,42 @@ import kotlinx.coroutines.CoroutineScope
 
 object AppContainer {
 
+    private var appContext: Context? = null
     private var initialized = false
 
-    val repository: NodesRepository = InMemoryNodesRepository()
-
-    val observeChildren = ObserveChildren(repository)
-    val observeAllNodes = ObserveAllNodes(repository)
-    val observeNode = ObserveNode(repository)
-    val searchNodes = SearchNodes(repository)
-    val createFolder = CreateFolder(repository)
-    val createNote = CreateNote(repository)
-    val renameNode = RenameNode(repository)
-    val saveNoteContent = SaveNoteContent(repository)
-    val deleteNode = DeleteNode(repository)
-    val restoreNodes = RestoreNodes(repository)
-    val reorderNodes = ReorderNodes(repository)
-    val moveNode = MoveNode(repository)
-
     fun init(context: Context) {
-        if (!initialized) {
-            MapStorage.init(context)
-            try {
-                org.maplibre.android.MapLibre.getInstance(context)
-            } catch (e: Exception) {
-                // Игнорируем, если уже инициализирован
-            }
-            initialized = true
-        }
+        if (initialized) return
+
+        val app = context.applicationContext
+        appContext = app
+
+        MapStorage.init(app)
+        runCatching { org.maplibre.android.MapLibre.getInstance(app) }
+
+        initialized = true
     }
+
+    private val storage: NotebookStorage by lazy {
+        val ctx = appContext
+            ?: error("AppContainer.init(context) должен быть вызван до обращения к хранилищу")
+        NotebookStorage(ctx)
+    }
+
+    val repository: NodesRepository by lazy { storage.repository }
+    val attachments: AttachmentStore by lazy { storage.attachments }
+
+    val observeChildren by lazy { ObserveChildren(repository) }
+    val observeAllNodes by lazy { ObserveAllNodes(repository) }
+    val observeNode by lazy { ObserveNode(repository) }
+    val searchNodes by lazy { SearchNodes(repository) }
+    val createFolder by lazy { CreateFolder(repository) }
+    val createNote by lazy { CreateNote(repository) }
+    val renameNode by lazy { RenameNode(repository) }
+    val saveNoteContent by lazy { SaveNoteContent(repository) }
+    val deleteNode by lazy { DeleteNode(repository) }
+    val restoreNodes by lazy { RestoreNodes(repository) }
+    val reorderNodes by lazy { ReorderNodes(repository) }
+    val moveNode by lazy { MoveNode(repository) }
 
     fun browserPresenter(parentId: Long, scope: CoroutineScope) = BrowserPresenter(
         parentId = parentId,
