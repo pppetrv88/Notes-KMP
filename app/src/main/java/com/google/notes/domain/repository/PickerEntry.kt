@@ -1,6 +1,7 @@
 package com.google.notes.domain.repository
 
 import android.net.Uri
+import java.io.InputStream
 
 data class PickerEntry(
     val key: String,

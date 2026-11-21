@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -97,7 +98,6 @@ fun PhotoPickerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
-
     val appPreferences = remember { AppPreferences(context) }
 
     var tab by remember { mutableStateOf(PhotoSourceTab.DEVICE) }
@@ -167,15 +167,39 @@ fun PhotoPickerScreen(
         scope.launch {
             val result = runCatching {
                 val picked = mutableListOf<String>()
+                val originalUris = mutableListOf<android.net.Uri>()
 
                 when (tab) {
                     PhotoSourceTab.DEVICE -> {
                         selectedKeys.forEach { key ->
                             val entry = devicePhotos.first { it.key == key }
-                            val id = withContext(Dispatchers.IO) {
+
+                            // Сохраняем вложение
+                            val attachmentId = withContext(Dispatchers.IO) {
                                 mediaSource.open(entry).use { attachments.put(it) }
                             }
-                            picked.add(id)
+
+                            // Создаём запись FILE в корне хранилища,
+                            // чтобы фото появилось в общем списке файлов
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    nodes.createFile(
+                                        parentId = NoteNode.ROOT_ID,
+                                        title = entry.name,
+                                        mimeType = entry.mimeType,
+                                        sizeBytes = entry.sizeBytes,
+                                        attachmentId = attachmentId
+                                    )
+                                }.onFailure { e ->
+                                    FileLogger.w(
+                                        "PhotoPicker",
+                                        "Не удалось создать запись в хранилище: ${e.message}"
+                                    )
+                                }
+                            }
+
+                            picked.add(attachmentId)
+                            entry.uri?.let { originalUris.add(it) }
                             progress++
                         }
                     }
@@ -188,37 +212,18 @@ fun PhotoPickerScreen(
                     }
                 }
 
+                // Применяем выбранное действие к оригиналам (только для DEVICE)
+                if (tab == PhotoSourceTab.DEVICE && originalUris.isNotEmpty()) {
+                    handleOriginalFiles(context, appPreferences, originalUris)
+                }
+
                 picked
             }
 
             attaching = false
 
             result
-                .onSuccess {
-                    // После успешного добавления файла в хранилище:
-                    onPicked(it)
-
-                    val selectedUri = it
-                    // Применяем выбранное действие к оригиналу
-                    val action = appPreferences.originalFileAction
-                    when (action) {
-                        OriginalFileAction.DELETE -> {
-                            scope.launch {
-                                SecureDelete.delete(context, selectedUri)
-                                FileLogger.i("PhotoPicker", "Original file deleted: $selectedUri")
-                            }
-                        }
-                        OriginalFileAction.SHRED -> {
-                            scope.launch {
-                                SecureDelete.shred(context, selectedUri)
-                                FileLogger.i("PhotoPicker", "Original file shredded: $selectedUri")
-                            }
-                        }
-                        OriginalFileAction.KEEP -> {
-                            FileLogger.d("PhotoPicker", "Original file kept: $selectedUri")
-                        }
-                    }
-                }
+                .onSuccess { onPicked(it) }
                 .onFailure { error = "Не удалось прикрепить фото: ${it.message}" }
         }
     }
@@ -401,6 +406,63 @@ fun PhotoPickerScreen(
             }
         }
     }
+}
+
+private suspend fun handleOriginalFiles(
+    context: Context,
+    appPreferences: AppPreferences,
+    uris: List<android.net.Uri>
+) {
+    val action = appPreferences.originalFileAction
+    if (action == OriginalFileAction.KEEP || uris.isEmpty()) return
+
+    var successCount = 0
+    var failCount = 0
+
+    uris.forEachIndexed { index, uri ->
+        try {
+            val success = when (action) {
+                OriginalFileAction.DELETE -> SecureDelete.delete(context, uri)
+                OriginalFileAction.SHRED -> SecureDelete.shred(context, uri)
+                OriginalFileAction.KEEP -> true
+            }
+
+            if (success) {
+                successCount++
+                FileLogger.d("PhotoPicker", "Original handled ($action): $uri [${index + 1}/${uris.size}]")
+            } else {
+                failCount++
+                FileLogger.w("PhotoPicker", "Failed to handle original: $uri [${index + 1}/${uris.size}]")
+            }
+        } catch (e: Exception) {
+            failCount++
+            FileLogger.e("PhotoPicker", "Error handling original: $uri [${index + 1}/${uris.size}]", e)
+        }
+    }
+
+    withContext(Dispatchers.Main) {
+        val message = when {
+            failCount == 0 -> {
+                val actionText = when (action) {
+                    OriginalFileAction.DELETE -> "удалено"
+                    OriginalFileAction.SHRED -> "затёрто и удалено"
+                    else -> ""
+                }
+                "✅ Оригиналов $actionText: $successCount"
+            }
+            successCount == 0 -> "❌ Не удалось обработать оригиналы"
+            else -> "⚠️ Обработано: $successCount, ошибок: $failCount"
+        }
+
+        if (failCount > 0 || successCount > 0) {
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    FileLogger.i(
+        "PhotoPicker",
+        "Batch original handling complete: $successCount success, $failCount failed, action=$action"
+    )
 }
 
 @Composable

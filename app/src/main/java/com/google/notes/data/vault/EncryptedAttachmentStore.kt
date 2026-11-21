@@ -1,5 +1,7 @@
 package com.google.notes.data.vault
 
+import android.content.Context
+import android.net.Uri
 import com.google.notes.domain.repository.AttachmentStore
 import java.io.File
 import java.io.FileInputStream
@@ -45,6 +47,14 @@ internal class EncryptedAttachmentStore(
             target.delete()
             throw e
         }
+    }
+
+    override suspend fun store(input: InputStream): String = put(input)
+
+    override suspend fun store(uri: Uri, context: Context): String = withContext(Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Не удалось открыть $uri")
+        input.use { put(it) }
     }
 
     override suspend fun open(id: String): InputStream = withContext(Dispatchers.IO) {
