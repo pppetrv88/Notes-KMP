@@ -166,7 +166,7 @@ private fun VaultNavHost(
 
         is VaultRoute.Picker -> {
             val presenter = remember(current.targetFolderId) {
-                graph.pickerPresenter(context, current.targetFolderId, scope)
+                graph.pickerPresenter(current.targetFolderId, scope)
             }
 
             PickerScreen(

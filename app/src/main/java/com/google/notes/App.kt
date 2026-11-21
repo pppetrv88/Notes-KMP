@@ -94,7 +94,7 @@ fun App() {
         VaultPinSheet(
             onDismiss = { showVaultPin = false },
             onUnlocked = { repository ->
-                VaultSession.unlock(VaultGraph(repository))
+                VaultSession.unlock(VaultGraph(context, repository))
                 showVaultPin = false
 
                 context.startActivity(

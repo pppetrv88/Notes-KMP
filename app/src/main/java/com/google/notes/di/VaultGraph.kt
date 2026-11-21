@@ -24,14 +24,17 @@ import com.google.notes.domain.usecase.SearchNodes
 import com.google.notes.presentation.browser.BrowserPresenter
 import com.google.notes.presentation.editor.EditorPresenter
 import com.google.notes.presentation.picker.PickerPresenter
+import com.google.notes.utils.AppPreferences
 import kotlinx.coroutines.CoroutineScope
 
 class VaultGraph(
+    context: Context,
     bundle: VaultBundle
 ) {
 
     val nodes: NodesRepository = bundle.repository
     val attachments: AttachmentStore = bundle.attachments
+    val appPreferences: AppPreferences = AppPreferences(context)
 
     private val observeChildren = ObserveChildren(nodes)
     private val observeAllNodes = ObserveAllNodes(nodes)
@@ -46,6 +49,8 @@ class VaultGraph(
     private val reorderNodes = ReorderNodes(nodes)
     private val moveNode = MoveNode(nodes)
     private val importEntries = ImportEntries(nodes, attachments)
+
+    private val appContext = context.applicationContext
 
     fun browserPresenter(parentId: Long, scope: CoroutineScope) = BrowserPresenter(
         parentId = parentId,
@@ -72,14 +77,15 @@ class VaultGraph(
     )
 
     fun pickerPresenter(
-        context: Context,
         targetParentId: Long,
         scope: CoroutineScope
     ): PickerPresenter {
-        val media: PickerSource = MediaPickerSource(context.contentResolver)
+        val media: PickerSource = MediaPickerSource(appContext.contentResolver)
         val files: PickerSource = FilePickerSource(Environment.getExternalStorageDirectory())
 
         return PickerPresenter(
+            context = appContext,
+            appPreferences = appPreferences,
             mediaSource = media,
             fileSource = files,
             importEntries = importEntries,

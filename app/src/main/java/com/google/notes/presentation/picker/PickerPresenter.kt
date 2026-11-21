@@ -165,7 +165,7 @@ class PickerPresenter(
     fun toggleSelectAll() {
         val visible = _state.value.entries
         val allVisibleSelected = visible.isNotEmpty() &&
-                visible.all { selectedEntries.containsKey(it.key) }
+            visible.all { selectedEntries.containsKey(it.key) }
 
         if (allVisibleSelected) {
             selectedEntries.clear()
@@ -236,7 +236,7 @@ class PickerPresenter(
                     OriginalFileAction.SHRED -> SecureDelete.shred(context, uri)
                     OriginalFileAction.KEEP -> true
                 }
-
+                
                 if (success) {
                     FileLogger.i("PickerPresenter", "Original handled ($action): $uri")
                 }
