@@ -11,46 +11,28 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
+/**
+ * Оперативный слой узлов. Диск обеспечивают обёртки:
+ * EncryptedVaultRepository (секретная часть) и PlainNodesRepository (обычный блокнот).
+ * Стартовые данные не создаются.
+ */
 class InMemoryNodesRepository(
-    private val seedData: Boolean = true
+    @Suppress("UNUSED_PARAMETER") seedData: Boolean = false
 ) : NodesRepository {
 
     private val nodes = MutableStateFlow<Map<Long, NoteNode>>(emptyMap())
     private val idCounter = AtomicLong(0L)
 
-    init {
-        if (seedData) seed()
-    }
-
     fun snapshot(): List<NoteNode> = nodes.value.values.toList()
 
-    private fun seed() {
-        val now = System.currentTimeMillis()
-        val folderId = nextId()
-        val noteId = nextId()
+    /** Синхронная загрузка с диска при старте, без корутин. */
+    fun restoreBlocking(nodes: Collection<NoteNode>) {
+        if (nodes.isEmpty()) return
 
-        nodes.value = mapOf(
-            folderId to NoteNode(
-                id = folderId,
-                parentId = NoteNode.ROOT_ID,
-                type = NodeType.FOLDER,
-                title = "Работа",
-                content = "",
-                sortOrder = SORT_STEP,
-                createdAt = now,
-                updatedAt = now
-            ),
-            noteId to NoteNode(
-                id = noteId,
-                parentId = NoteNode.ROOT_ID,
-                type = NodeType.NOTE,
-                title = "Первая заметка",
-                content = "Это стартовая заметка.",
-                sortOrder = SORT_STEP * 2,
-                createdAt = now,
-                updatedAt = now
-            )
-        )
+        val maxId = nodes.maxOfOrNull { it.id } ?: 0L
+        idCounter.accumulateAndGet(maxId) { current, incoming -> max(current, incoming) }
+
+        this.nodes.update { current -> current + nodes.associateBy { it.id } }
     }
 
     private fun nextId(): Long = idCounter.incrementAndGet()
@@ -226,12 +208,7 @@ class InMemoryNodesRepository(
     }
 
     override suspend fun restore(nodes: Collection<NoteNode>) {
-        if (nodes.isEmpty()) return
-
-        val maxId = nodes.maxOfOrNull { it.id } ?: 0L
-        idCounter.accumulateAndGet(maxId) { current, incoming -> max(current, incoming) }
-
-        this.nodes.update { current -> current + nodes.associateBy { it.id } }
+        restoreBlocking(nodes)
     }
 
     override suspend fun reorder(parentId: Long, orderedIds: List<Long>) {
