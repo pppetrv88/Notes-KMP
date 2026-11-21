@@ -64,9 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.notes.data.vault.VaultInvalidPinException
 import com.google.notes.data.vault.VaultManager
-import com.google.notes.domain.repository.NodesRepository
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -203,15 +201,15 @@ fun VaultPinSheet(
                 error = null
 
                 scope.launch {
-                    try {
-                        val repository = withContext(Dispatchers.IO) { manager.unlock(pin) }
-                        onUnlocked(repository)
-                    } catch (e: VaultInvalidPinException) {
+                    val bundle = withContext(Dispatchers.IO) {
+                        manager.tryOpenAny(pin)
+                    }
+
+                    if (bundle != null) {
+                        onUnlocked(bundle)
+                    } else {
                         busy = false
                         fail("Неверный PIN")
-                    } catch (e: Exception) {
-                        busy = false
-                        fail("Не удалось открыть хранилище")
                     }
                 }
             }

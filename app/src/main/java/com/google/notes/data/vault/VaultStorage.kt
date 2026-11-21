@@ -14,6 +14,7 @@ import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
+import com.google.notes.utils.FileLogger
 import java.io.File
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
@@ -139,6 +140,101 @@ class VaultManager(
 
     fun close(bundle: VaultBundle) {
         bundle.container?.lock()
+    }
+
+    suspend fun changePin(oldPin: String, newPin: String) = withContext(Dispatchers.IO) {
+        require(newPin.length >= 4) { "Новый PIN слишком короткий" }
+
+        if (!configFile.exists()) error("Vault не настроен")
+
+        val oldConfig = VaultConfig.fromJson(JSONObject(configFile.readText()))
+        val oldKey = deriveKey(oldPin, oldConfig.salt, oldConfig.iterations, oldConfig.kdf)
+        val oldCrypto = VaultCrypto(oldKey)
+
+        val verifier = try {
+            String(oldCrypto.decrypt(oldConfig.verifier), Charsets.UTF_8)
+        } catch (e: GeneralSecurityException) {
+            throw VaultInvalidPinException()
+        }
+        if (verifier != VERIFIER) throw VaultInvalidPinException()
+
+        val payload = VaultPayload.fromJson(JSONObject(dataFile.readText()))
+        val nodesJson = String(oldCrypto.decrypt(payload), Charsets.UTF_8)
+
+        val newSalt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val kdf = if (Build.VERSION.SDK_INT >= 26) KDF_SHA256 else KDF_SHA1
+        val iterations = 120_000
+        val newKey = deriveKey(newPin, newSalt, iterations, kdf)
+        val newCrypto = VaultCrypto(newKey)
+
+        val newVerifier = newCrypto.encrypt(VERIFIER.toByteArray(Charsets.UTF_8))
+        val newConfig = VaultConfig(1, newSalt, iterations, kdf, newVerifier)
+        val newPayload = newCrypto.encrypt(nodesJson.toByteArray(Charsets.UTF_8))
+
+        writeTextAtomic(configFile, newConfig.toJson().toString())
+        writeTextAtomic(dataFile, newPayload.toJson().toString())
+    }
+
+    /**
+     * Пытается открыть любое хранилище по PIN:
+     * сначала основное, затем все подключённые контейнеры.
+     * Возвращает null, если ни один PIN не подошёл.
+     */
+    suspend fun tryOpenAny(pin: String): VaultBundle? = withContext(Dispatchers.IO) {
+        if (configFile.exists()) {
+            try {
+                return@withContext unlock(pin)
+            } catch (e: VaultInvalidPinException) {
+                // Основное не подошло, пробуем контейнеры
+            }
+        }
+
+        for (descriptor in containers.list()) {
+            if (!descriptor.file.exists()) continue
+            try {
+                return@withContext openContainer(descriptor, pin)
+            } catch (e: VaultInvalidPinException) {
+                continue
+            } catch (e: Exception) {
+                FileLogger.w("Vault", "Контейнер ${descriptor.fileName} недоступен: ${e.message}")
+                continue
+            }
+        }
+
+        null
+    }
+
+    /**
+     * Проверяет, свободен ли PIN: не совпадает ли он
+     * с основным хранилищем или другими контейнерами.
+     */
+    suspend fun isPinAvailable(
+        pin: String,
+        excludeContainerId: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (configFile.exists()) {
+            try {
+                unlock(pin)
+                return@withContext false
+            } catch (e: VaultInvalidPinException) {
+                // Не совпадает с основным
+            }
+        }
+
+        for (descriptor in containers.list()) {
+            if (descriptor.id == excludeContainerId) continue
+            if (!descriptor.file.exists()) continue
+            try {
+                val container = NotesContainer(descriptor.file)
+                container.open(pin)
+                container.lock()
+                return@withContext false
+            } catch (e: Exception) {
+                continue
+            }
+        }
+
+        true
     }
 
     private suspend fun bundle(crypto: VaultCrypto): VaultBundle {
