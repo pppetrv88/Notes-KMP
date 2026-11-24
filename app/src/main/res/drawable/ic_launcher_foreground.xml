@@ -12,13 +12,13 @@
         android:scaleY="0.72">
         <path
             android:fillColor="#174EA6"
-            android:pathData="M 16 16 H 66 A 4 4 0 0 1 70 20 V 88 A 4 4 0 0 1 66 92 H 16 A 4 4 0 0 1 12 88 V 20 A 4 4 0 0 1 16 16 Z" />
+            android:pathData="M 20 16 H 62 A 8 8 0 0 1 70 24 V 84 A 8 8 0 0 1 62 92 H 20 A 8 8 0 0 1 12 84 V 24 A 8 8 0 0 1 20 16 Z" />
         <path
             android:fillColor="#1A73E8"
-            android:pathData="M 26 8 H 78 A 4 4 0 0 1 82 12 V 88 A 4 4 0 0 1 78 92 H 26 A 4 4 0 0 1 22 88 V 12 A 4 4 0 0 1 26 8 Z" />
+            android:pathData="M 30 8 H 74 A 8 8 0 0 1 82 16 V 84 A 8 8 0 0 1 74 92 H 30 A 8 8 0 0 1 22 84 V 16 A 8 8 0 0 1 30 8 Z" />
         <path
             android:fillColor="#8AB4F8"
-            android:pathData="M 26 8 H 33 L 33 8 V 92 L 33 92 H 26 A 4 4 0 0 1 22 88 V 12 A 4 4 0 0 1 26 8 Z" />
+            android:pathData="M 30 8 H 33 L 33 8 V 92 L 33 92 H 30 A 8 8 0 0 1 22 84 V 16 A 8 8 0 0 1 30 8 Z" />
         <path
             android:fillColor="#E8F0FE"
             android:pathData="M 43 46 H 69 A 3 3 0 0 1 72 49 V 49 A 3 3 0 0 1 69 52 H 43 A 3 3 0 0 1 40 49 V 49 A 3 3 0 0 1 43 46 Z" />
