@@ -35,16 +35,59 @@ jobs:
       - name: Accept Android licenses
         run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
+      # === ПОЛУЧЕНИЕ KEYSTORE ИЗ СЕКРЕТОВ GITHUB ACTIONS ===
+      # Берём base64-строку ключа из секрета, декодируем в файл и
+      # сохраняем путь в GITHUB_ENV — его подхватит Gradle (System.getenv("KEYSTORE_PATH")).
+      - name: Decode Keystore
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            mkdir -p "${{ github.workspace }}/keystore"
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/keystore/release.jks"
+            echo "KEYSTORE_PATH=${{ github.workspace }}/keystore/release.jks" >> "$GITHUB_ENV"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Секрет KEYSTORE_BASE64 не задан — релизная сборка будет пропущена."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Upload APK artifact
+      # === СБОРКА RELEASE С ПАРОЛЯМИ ИЗ СЕКРЕТОВ ===
+      # KEYSTORE_PATH уже задан шагом Decode Keystore через GITHUB_ENV.
+      - name: Build release APK
+        if: steps.keystore.outputs.available == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+        # Для AAB (под Google Play): gradle bundleRelease
+
+      - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: notebook-debug-apk-${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 3
+
+      - name: Upload release APK artifact
+        if: steps.keystore.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: notebook-release-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      # === УДАЛЕНИЕ РАСШИФРОВАННОГО КЛЮЧА С RUNNER'А ===
+      - name: Cleanup keystore
+        if: always() && steps.keystore.outputs.available == 'true'
+        run: rm -f "${{ github.workspace }}/keystore/release.jks"
 
   cleanup-artifacts:
     needs: build
@@ -53,39 +96,37 @@ jobs:
     if: success()
 
     steps:
-      - name: Keep only last 3 artifacts
+      - name: Keep only last 3 artifacts (debug + release)
         uses: actions/github-script@v7
         with:
           script: |
             const keep = 3;
-            const prefix = "notebook-debug-apk";
+            const prefixes = ["notebook-debug-apk", "notebook-release-apk"];
             const owner = context.repo.owner;
             const repo = context.repo.repo;
 
             const artifacts = await github.paginate(
               github.rest.actions.listArtifactsForRepo,
-              {
-                owner,
-                repo,
-                per_page: 100
-              }
+              { owner, repo, per_page: 100 }
             );
 
-            const relevant = artifacts
-              .filter(a => a.name.startsWith(prefix) && !a.expired)
-              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            for (const prefix of prefixes) {
+              const relevant = artifacts
+                .filter(a => a.name.startsWith(prefix) && !a.expired)
+                .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
-            const toDelete = relevant.slice(keep);
+              const toDelete = relevant.slice(keep);
 
-            for (const artifact of toDelete) {
-              try {
-                await github.rest.actions.deleteArtifact({
-                  owner,
-                  repo,
-                  artifact_id: artifact.id
-                });
-                console.log(`Deleted artifact: ${artifact.name} (id: ${artifact.id})`);
-              } catch (error) {
-                console.log(`Could not delete artifact: ${artifact.name} (id: ${artifact.id}), error: ${error}`);
+              for (const artifact of toDelete) {
+                try {
+                  await github.rest.actions.deleteArtifact({
+                    owner,
+                    repo,
+                    artifact_id: artifact.id
+                  });
+                  console.log(`Deleted artifact: ${artifact.name} (id: ${artifact.id})`);
+                } catch (error) {
+                  console.log(`Could not delete artifact: ${artifact.name} (id: ${artifact.id}), error: ${error}`);
+                }
               }
             }
