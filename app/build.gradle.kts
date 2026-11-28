@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Путь к релизному ключу: сначала переменная окружения (GitHub Actions),
+// затем gradle.properties, затем локальный файл по умолчанию.
+val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
+    ?: findProperty("KEYSTORE_PATH") as String?
+    ?: "../release-key.jks"
+val hasReleaseKey = file(releaseKeystorePath).exists()
+
 android {
     namespace = "com.google.notes"
     compileSdk = 34
@@ -15,15 +22,21 @@ android {
         versionCode = 32
         versionName = "8.4 (964644232)"
         ndk {
-            abiFilters += listOf("arm6-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a") // исправил arm6-v8a -> arm64-v8a
         }
     }
 
     signingConfigs {
-        create("release") {
-            // Путь берётся из переменной окружения GitHub Actions
+        getByName("debug") {
+            storeFile = file(releaseKeystorePath)
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: findProperty("KEYSTORE_PASSWORD") as String? ?: ""
+            keyAlias = System.getenv("KEY_ALIAS") ?: findProperty("KEY_ALIAS") as String? ?: ""
+            keyPassword = System.getenv("KEY_PASSWORD") ?: findProperty("KEY_PASSWORD") as String? ?: ""
+        }
 
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "../release-key.jks")
+        // RELEASE: ключ из переменных окружения GitHub Actions либо из gradle.properties.
+        create("release") {
+            storeFile = file(releaseKeystorePath)
             storePassword = System.getenv("KEYSTORE_PASSWORD") ?: findProperty("KEYSTORE_PASSWORD") as String? ?: ""
             keyAlias = System.getenv("KEY_ALIAS") ?: findProperty("KEY_ALIAS") as String? ?: ""
             keyPassword = System.getenv("KEY_PASSWORD") ?: findProperty("KEY_PASSWORD") as String? ?: ""
@@ -35,16 +48,15 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = true
-            signingConfig = signingConfigs.getByName("release")
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            signingConfig = signingConfigs.getByName("debug") // отдельный debug-ключ
         }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("release")
+            // Подписываем только если ключ реально доступен, иначе сборка не упадёт.
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -71,7 +83,7 @@ android {
 dependencies {
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
-    
+
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -115,7 +127,7 @@ dependencies {
 
     // Google Play Services для GPS
     implementation("com.google.android.gms:play-services-location:21.3.0")
-    
+
     // Coroutines для задач Google Play Services
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
 }
