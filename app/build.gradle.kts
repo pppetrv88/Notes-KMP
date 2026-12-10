@@ -38,7 +38,8 @@ android {
             if (keystorePath != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            isMinifyEnabled = true // Или false, как у тебя настроено
+            isMinifyEnabled = true
+            isShrinkResources = true // Или false, как у тебя настроено
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -55,6 +56,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
