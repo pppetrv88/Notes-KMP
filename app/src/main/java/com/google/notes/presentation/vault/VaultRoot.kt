@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.google.notes.di.VaultGraph
 import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
@@ -37,6 +38,7 @@ import com.google.notes.presentation.viewer.AttachmentScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.google.notes.utils.shareNode
 
 private sealed interface VaultRoute {
 
@@ -87,6 +89,7 @@ private fun VaultNavHost(
     onExit: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val backStack = remember {
         mutableStateListOf<VaultRoute>(VaultRoute.Browser(NoteNode.ROOT_ID))
@@ -161,6 +164,16 @@ private fun VaultNavHost(
                     { backStack.removeLast() }
                 } else {
                     null
+                },
+                onShare = { nodeId ->
+                    scope.launch {
+                        shareNode(
+                            context = context,
+                            nodes = graph.nodes,
+                            attachments = graph.attachments,
+                            nodeId = nodeId
+                        )
+                    }
                 },
                 extraFabItems = extraItems,
                 snackbarHostState = snackbarHostState,

@@ -124,6 +124,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Share
 
 private const val FolderArmDelayMillis = 550L
 
@@ -133,6 +134,7 @@ fun BrowserScreen(
     presenter: BrowserPresenter,
     onOpenFolder: (Long) -> Unit,
     onOpenNote: (Long) -> Unit,
+    onShare: (Long) -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null,
     extraFabItems: List<ExpandableFabItem> = emptyList(),
@@ -465,6 +467,7 @@ fun BrowserScreen(
                                             onMoveDown = { presenter.moveDown(node.id) },
                                             onMoveTo = { presenter.startMove(node.id) },
                                             onRename = { presenter.startRename(node.id) },
+                                            onShare = { onShare(node.id) },
                                             onDelete = { presenter.requestDelete(node.id) },
                                             modifier = Modifier.animateItem()
                                         )
@@ -872,6 +875,7 @@ private fun NodeCard(
     onMoveDown: () -> Unit,
     onMoveTo: () -> Unit,
     onRename: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1049,6 +1053,19 @@ private fun NodeCard(
                                 onClick = {
                                     menuExpanded = false
                                     onRename()
+                                }
+                            )
+                        }
+
+                        if (!isFolder) {
+                            DropdownMenuItem(
+                                text = { Text("Поделиться") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Share, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onShare()
                                 }
                             )
                         }
