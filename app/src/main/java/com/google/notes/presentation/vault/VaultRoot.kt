@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.google.notes.di.VaultGraph
 import com.google.notes.domain.model.NodeType
 import com.google.notes.domain.model.NoteNode
@@ -34,6 +35,7 @@ import com.google.notes.presentation.picker.PickerScreen
 import com.google.notes.presentation.settings.ContainersScreen
 import com.google.notes.presentation.settings.SettingsScreen
 import com.google.notes.presentation.viewer.AttachmentScreen
+import com.google.notes.utils.shareNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,6 +88,7 @@ private fun VaultNavHost(
     graph: VaultGraph,
     onExit: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val backStack = remember {
@@ -154,6 +157,16 @@ private fun VaultNavHost(
                             NodeType.GEO_POINT -> backStack.add(VaultRoute.GeoPoint(noteId))
                             NodeType.FILE -> backStack.add(VaultRoute.Attachment(noteId))
                             else -> backStack.add(VaultRoute.Editor(noteId))
+                        }
+                    }
+                },
+                onShare = { nodeId ->
+                    scope.launch {
+                        val node = withContext(Dispatchers.IO) { graph.nodes.getNode(nodeId) }
+                        if (node != null) {
+                            withContext(Dispatchers.IO) {
+                                shareNode(context, graph.attachments, node)
+                            }
                         }
                     }
                 },
@@ -251,8 +264,8 @@ private fun VaultNavHost(
                 onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) }
             )
         }
-        
-      is VaultRoute.Settings -> {
+
+        is VaultRoute.Settings -> {
             SettingsScreen(
                 onBack = { backStack.removeLast() },
                 onOpenOfflineMaps = { backStack.add(VaultRoute.OfflineMaps) },

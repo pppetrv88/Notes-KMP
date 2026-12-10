@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -133,6 +134,7 @@ fun BrowserScreen(
     presenter: BrowserPresenter,
     onOpenFolder: (Long) -> Unit,
     onOpenNote: (Long) -> Unit,
+    onShare: (Long) -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null,
     extraFabItems: List<ExpandableFabItem> = emptyList(),
@@ -465,6 +467,7 @@ fun BrowserScreen(
                                             onMoveDown = { presenter.moveDown(node.id) },
                                             onMoveTo = { presenter.startMove(node.id) },
                                             onRename = { presenter.startRename(node.id) },
+                                            onShare = { onShare(node.id) },
                                             onDelete = { presenter.requestDelete(node.id) },
                                             modifier = Modifier.animateItem()
                                         )
@@ -872,6 +875,7 @@ private fun NodeCard(
     onMoveDown: () -> Unit,
     onMoveTo: () -> Unit,
     onRename: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1040,6 +1044,19 @@ private fun NodeCard(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
+                        if (!isFolder) {
+                            DropdownMenuItem(
+                                text = { Text("Поделиться") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Share, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onShare()
+                                }
+                            )
+                        }
+
                         if (isFolder) {
                             DropdownMenuItem(
                                 text = { Text("Переименовать") },
@@ -1119,7 +1136,7 @@ private fun DragGhostCard(
                 Icon(
                     imageVector = if (armed) Icons.Default.FolderOpen else nodeIcon(node),
                     contentDescription = null,
-                    tint = if (armed) scheme.primary else scheme.onSecondaryContainer
+                    tint = if (armed) scheme.onPrimary else scheme.onSecondaryContainer
                 )
             }
 

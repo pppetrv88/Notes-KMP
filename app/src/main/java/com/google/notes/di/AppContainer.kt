@@ -1,7 +1,15 @@
 package com.google.notes.di
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
 import com.google.notes.data.notebook.NotebookStorage
+import com.google.notes.data.share.ShareInbox
+import com.google.notes.data.share.ShareIntentReader
+import com.google.notes.domain.model.NoteNode
 import com.google.notes.domain.repository.AttachmentStore
 import com.google.notes.domain.repository.NodesRepository
 import com.google.notes.domain.usecase.CreateFolder
@@ -18,13 +26,21 @@ import com.google.notes.domain.usecase.SaveNoteContent
 import com.google.notes.domain.usecase.SearchNodes
 import com.google.notes.presentation.browser.BrowserPresenter
 import com.google.notes.presentation.editor.EditorPresenter
+import com.google.notes.utils.FileLogger
 import com.google.notes.utils.MapStorage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object AppContainer {
 
     private var appContext: Context? = null
     private var initialized = false
+
+    private val shareScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val handledIntents = mutableSetOf<Int>()
 
     fun init(context: Context) {
         if (initialized) return
@@ -34,6 +50,8 @@ object AppContainer {
 
         MapStorage.init(app)
         runCatching { org.maplibre.android.MapLibre.getInstance(app) }
+
+        (app as? Application)?.let { registerShareCapture(it) }
 
         initialized = true
     }
@@ -83,4 +101,57 @@ object AppContainer {
         deleteNode = deleteNode,
         scope = scope
     )
+
+    private fun registerShareCapture(app: Application) {
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                handleShareIntent(activity.intent)
+            }
+
+            override fun onActivityResumed(activity: Activity) {
+                handleShareIntent(activity.intent)
+            }
+
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+
+        val key = System.identityHashCode(intent)
+        synchronized(handledIntents) {
+            if (!handledIntents.add(key)) return
+            if (handledIntents.size > 64) handledIntents.clear()
+        }
+
+        val shared = ShareIntentReader.read(intent) ?: return
+
+        shareScope.launch {
+            val created = runCatching {
+                val id = repository.createNote(NoteNode.ROOT_ID, shared.title)
+                repository.updateNote(id, shared.title, shared.text)
+                id
+            }
+
+            created
+                .onSuccess { id ->
+                    ShareInbox.noteCreated(id)
+                    FileLogger.i("Share", "Создана заметка из внешнего текста: $id")
+                    withContext(Dispatchers.Main) {
+                        appContext?.let {
+                            Toast.makeText(it, "Заметка «${shared.title}» создана", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                .onFailure {
+                    FileLogger.e("Share", "Не удалось создать заметку из внешнего текста", it)
+                }
+        }
+    }
 }
